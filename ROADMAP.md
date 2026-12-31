@@ -19,11 +19,18 @@ Estado após a revisão v0.4.0 (2026-12-31).
 | Tesseract exigia Program Files (admin para `por`) | `tessdata/` local (por/eng/osd) embutido e passado via `--tessdata-dir`; exe procura `tesseract\tesseract.exe` e `tesseract.exe` ao lado do exe antes do PATH/Program Files. `build_portable.bat` monta o pacote com Tesseract incluso. |
 | `run_command` com `shell=True` | Mantido por compatibilidade (comandos compostos). Documentado como risco: macro é entrada confiável. |
 
-## Não validado neste ambiente (precisa de desktop real / chave de IA)
-- **OCR de tela / captura (`ImageGrab.grab`)**: falha no shell headless usado na revisão (`OSError: screen grab failed`). O pipeline OCR (pytesseract + tessdata local `por`) foi validado com imagem em arquivo; a captura real da tela precisa ser testada numa sessão interativa do usuário.
-- **`ai_find_object`, `ai_image_analysis`, `ai_prompt`, `ai_image_generate`**: exigem endpoint OpenAI-compatible e chave válidos. O código de request/parse existe e erros são reportados; não houve chamada real durante a revisão.
-- **`read_barcode_qr`**: depende da biblioteca de leitura disponível no ambiente; não exercitado.
-- **Gravação real de mouse/teclado (recorder)**: requer interação do usuário; filtros e consolidação foram testados por unidade, mas não a gravação ao vivo neste shell.
+## Validado localmente (código v0.4.3, 2026-12-31)
+- **OCR engine (`_do_ocr`)**: OK com imagem gerada e com captura de tela real (`ImageGrab.grab()` funcionando neste ambiente). `tessdata` local `por+eng` resolvido.
+- **Guarda de janela**: `window_focus` encontra janela real (Notepad) e retorna sucesso; janela inexistente retorna `__STOP__` com `__last_error__` quando `on_timeout=stop`.
+- **Engine básico**: clipboard set/get, `run_command`, `wait_for_text` timeout->STOP, roundtrip de macro JSON.
+- **Smoke tests**: `73 passed, 1 skipped`.
+- **Build EXE**: `dist/OpenMacro.exe` e `dist/OpenMacro_console.exe` geram; janela abre (startup onefile pode levar alguns segundos).
+
+## Não validado neste ambiente (precisa de desktop real / chave de IA / libs extras)
+- **`ai_find_object`, `ai_image_analysis`, `ai_prompt`, `ai_image_generate`**: exigem endpoint OpenAI-compatible e chave válidos. O código de request/parse existe e erros são reportados; não houve chamada real.
+- **`read_barcode_qr`**: depende de biblioteca de leitura disponível no ambiente; não exercitado.
+- **Gravação/reprodução GUI real ponta-a-ponta** (hotkeys globais, cliques reais): requer interação manual do usuário; lógica coberta por testes unitários/smoke.
+- **EXE windowed em máquina limpa**: validado localmente, mas SmartScreen/ambiente sem Python/Tesseract externo deve ser testado pelo usuário final.
 
 ## Pendências conhecidas (não implementadas)
 - Recorder não grava eventos de janela automaticamente (só captura a janela em foco no início via "Restaurar janela gravada").

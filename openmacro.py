@@ -55,13 +55,20 @@ except Exception:  # pragma: no cover
     BeautifulSoup = None
 
 APP_NAME = "OpenMacro"
-VERSION = "0.4.0"
+VERSION = "0.4.3"
 MOVE_THROTTLE_MS = 50
 def _base_dir() -> Path:
     # supports PyInstaller frozen exe
     if getattr(sys, 'frozen', False):
         return Path(sys.executable).resolve().parent
     return Path(__file__).resolve().parent
+
+
+def _safe_print(*a, **k):
+    try:
+        print(*a, **k)
+    except Exception:
+        pass
 
 
 def _default_tessdata_dir() -> str:
@@ -142,7 +149,7 @@ DEFAULTS = {
     "record_keys": True,
     "record_clicks": True,
     "smooth_moves": False,
-    "restore_window": False,
+    "restore_window": True,
     "post_beep": False,
     "tesseract_cmd": r"C:\\Program Files\\Tesseract-OCR\\tesseract.exe",
     "tessdata_dir": _default_tessdata_dir(),
@@ -266,8 +273,11 @@ def default_params(kind: str) -> dict[str, Any]:
         "wait_for_image": {"image": "target.png", "confidence": 0.85, "timeout_s": 10, "on_timeout": "continue"},
         "open_url": {"url": "https://example.com"},
         "run_command": {"command": "notepad.exe", "wait": False},
-        "window_focus": {"title_contains": "Notepad"},
-        "window_move_resize": {"title_contains": "Notepad", "x": 100, "y": 100, "w": 800, "h": 600},
+        "window_focus": {"title_contains": "Notepad", "timeout_s": 30, "on_timeout": "stop"},
+        "window_move_resize": {"title_contains": "Notepad", "x": 100, "y": 100, "w": 800, "h": 600, "timeout_s": 30, "on_timeout": "stop"},
+        "window_minimize": {"title_contains": "Notepad", "timeout_s": 10, "on_timeout": "stop"},
+        "window_maximize": {"title_contains": "Notepad", "timeout_s": 10, "on_timeout": "stop"},
+        "window_close": {"title_contains": "Notepad", "timeout_s": 10, "on_timeout": "stop"},
         "web_scrape": {"url": "https://example.com", "selector": "body", "var": "scrape"},
         "ai_prompt": {"prompt": "Resuma: {scrape}", "var": "ai", "system": "Você é útil."},
         "ai_image_analysis": {"prompt": "Descreva a tela", "var": "ai_img", "region": None},
@@ -755,9 +765,25 @@ class Engine:
         elif k == "run_command":
             self._do_run(p)
         elif k == "window_focus":
-            self._do_window_focus(p)
+            r = self._do_window_focus(p)
+            if r == "__STOP__":
+                return "__STOP__"
         elif k == "window_move_resize":
-            self._do_window_move_resize(p)
+            r = self._do_window_move_resize(p)
+            if r == "__STOP__":
+                return "__STOP__"
+        elif k == "window_minimize":
+            r = self._do_window_simple(p, "window_minimize", lambda hwnd: win32gui.ShowWindow(hwnd, win32con.SW_MINIMIZE))
+            if r == "__STOP__":
+                return "__STOP__"
+        elif k == "window_maximize":
+            r = self._do_window_simple(p, "window_maximize", lambda hwnd: win32gui.ShowWindow(hwnd, win32con.SW_MAXIMIZE))
+            if r == "__STOP__":
+                return "__STOP__"
+        elif k == "window_close":
+            r = self._do_window_simple(p, "window_close", lambda hwnd: win32gui.PostMessage(hwnd, win32con.WM_CLOSE, 0, 0))
+            if r == "__STOP__":
+                return "__STOP__"
         elif k == "web_scrape":
             self._do_web_scrape(p)
         elif k == "ai_prompt":
@@ -950,33 +976,78 @@ class Engine:
     def _find_window(self, title_contains: str):
         if win32gui is None:
             return None
-        needle = title_contains.lower()
+        needle = title_contains.lower().strip()
+        if not needle:
+            return None
         found = []
         def enum(hwnd, _):
             if win32gui.IsWindowVisible(hwnd):
                 title = win32gui.GetWindowText(hwnd) or ""
                 if needle in title.lower():
                     found.append(hwnd)
-        win32gui.EnumWindows(enum, None)
+        try:
+            win32gui.EnumWindows(enum, None)
+        except Exception:
+            return None
         return found[0] if found else None
 
-    def _do_window_focus(self, p: dict[str, Any]) -> None:
-        hwnd = self._find_window(str(p.get("title_contains", "")))
+    def _wait_for_window(self, title_contains: str, timeout_s: float):
+        deadline = time.time() + max(0.0, float(timeout_s))
+        while time.time() < deadline and not self._stop.is_set():
+            hwnd = self._find_window(title_contains)
+            if hwnd:
+                return hwnd
+            time.sleep(0.2)
+        return self._find_window(title_contains)
+
+    def _require_window(self, p: dict[str, Any], action_name: str):
+        title = str(p.get("title_contains", ""))
+        timeout_s = float(p.get("timeout_s", 15) or 0)
+        hwnd = self._wait_for_window(title, timeout_s) if timeout_s > 0 else self._find_window(title)
+        if hwnd or win32gui is None:
+            return hwnd
+        # window not found
+        pol = str(p.get("on_timeout", "stop") or "stop").lower()
+        if pol == "continue":
+            self.vars["__last_error__"] = f"{action_name}: janela não encontrada: {title!r}"
+            return None
+        self.vars["__last_error__"] = f"{action_name}: janela não encontrada: {title!r}"
+        return "__STOP__"
+
+    def _do_window_focus(self, p: dict[str, Any]):
+        hwnd = self._require_window(p, "window_focus")
+        if hwnd == "__STOP__":
+            return "__STOP__"
         if hwnd and win32gui is not None:
             try:
                 win32gui.ShowWindow(hwnd, win32con.SW_RESTORE)
                 win32gui.SetForegroundWindow(hwnd)
             except Exception:
                 pass
+        return None
 
-    def _do_window_move_resize(self, p: dict[str, Any]) -> None:
-        hwnd = self._find_window(str(p.get("title_contains", "")))
+    def _do_window_move_resize(self, p: dict[str, Any]):
+        hwnd = self._require_window(p, "window_move_resize")
+        if hwnd == "__STOP__":
+            return "__STOP__"
         if hwnd and win32gui is not None:
             x, y, w, h = int(p.get("x", 0)), int(p.get("y", 0)), int(p.get("w", 800)), int(p.get("h", 600))
             try:
                 win32gui.MoveWindow(hwnd, x, y, w, h, True)
             except Exception:
                 pass
+        return None
+
+    def _do_window_simple(self, p: dict[str, Any], action_name: str, fn) -> Any:
+        hwnd = self._require_window(p, action_name)
+        if hwnd == "__STOP__":
+            return "__STOP__"
+        if hwnd and win32gui is not None:
+            try:
+                fn(hwnd)
+            except Exception:
+                pass
+        return None
 
     def _do_web_scrape(self, p: dict[str, Any]) -> None:
         if requests is None or BeautifulSoup is None:
@@ -1468,13 +1539,13 @@ class Engine:
             import ctypes
             ctypes.windll.user32.MessageBoxW(0, text, title, 0x40)
         except Exception:
-            print(f"[{title}] {text}")
+            _safe_print(f"[{title}] {text}")
 
     def _do_notification(self, p: dict[str, Any]) -> None:
         title = str(p.get("title", APP_NAME))
         text = str(p.get("text", ""))
         # simple non-blocking: print + beep-like notice; GUI toast is best-effort
-        print(f"[NOTIFY] {title}: {text}")
+        _safe_print(f"[NOTIFY] {title}: {text}")
         try:
             import ctypes
             # non-blocking balloon via msgbox in thread would block; just log
@@ -1488,10 +1559,7 @@ class Engine:
             import winsound
             winsound.Beep(freq, dur)
         except Exception:
-            try:
-                print('\a')
-            except Exception:
-                pass
+            _safe_print('\a')
 
     def _do_embed_macro(self, p: dict[str, Any], mctl: mouse.Controller, kctl: keyboard.Controller):
         path = str(p.get("path", ""))
@@ -1669,6 +1737,130 @@ class SettingsDialog(tk.Toplevel):
         self.destroy()
 
 
+
+class Tooltip:
+    def __init__(self, widget, text: str, delay_ms: int = 450):
+        self.widget = widget
+        self.text = text
+        self.delay_ms = delay_ms
+        self._after_id = None
+        self._tip = None
+        widget.bind("<Enter>", self._schedule, add="+")
+        widget.bind("<Leave>", self._hide, add="+")
+        widget.bind("<ButtonPress>", self._hide, add="+")
+
+    def _schedule(self, _e=None):
+        self._cancel()
+        self._after_id = self.widget.after(self.delay_ms, self._show)
+
+    def _cancel(self):
+        if self._after_id:
+            try:
+                self.widget.after_cancel(self._after_id)
+            except Exception:
+                pass
+            self._after_id = None
+
+    def _show(self):
+        if self._tip or not self.text:
+            return
+        try:
+            x = self.widget.winfo_rootx() + 12
+            y = self.widget.winfo_rooty() + self.widget.winfo_height() + 8
+        except Exception:
+            return
+        self._tip = tw = tk.Toplevel(self.widget)
+        tw.wm_overrideredirect(True)
+        tw.wm_geometry(f"+{x}+{y}")
+        try:
+            tw.attributes("-topmost", True)
+        except Exception:
+            pass
+        frm = tk.Frame(tw, bg="#fffbe6", highlightbackground="#c8b86a", highlightthickness=1, bd=0)
+        frm.pack(fill="both", expand=True)
+        tk.Label(frm, text=self.text, justify="left", bg="#fffbe6", fg="#222222",
+                 font=("Segoe UI", 9), padx=8, pady=6, wraplength=360).pack()
+
+    def _hide(self, _e=None):
+        self._cancel()
+        if self._tip:
+            try:
+                self._tip.destroy()
+            except Exception:
+                pass
+            self._tip = None
+
+
+HELP_TEXT = r"""OpenMacro — Ajuda rápida
+
+O que é
+- OpenMacro grava e reproduz ações de mouse/teclado para automatizar tarefas no Windows.
+- É portable (não pede administrador) e salva a configuração ao lado do exe (ou em %APPDATA%\OpenMacro).
+
+Como gravar
+1) Ajuste as opções de "Gravação" (teclado, cliques/scroll, movimentos, consolidar, capturar janela).
+2) Clique em "Gravar (F9)" e execute a tarefa normalmente.
+3) Pressione F9 para parar. As ações aparecem na lista e podem ser editadas.
+
+Como reproduzir
+1) Ajuste Velocidade e Repetições.
+2) Clique "Tocar (F10)" para tocar tudo, ou "Do selecionado" para começar da ação marcada.
+3) Para interromper, use "Parar (F11/Esc)".
+
+Janela alvo (importante)
+- Marque "Capturar janela e exigir ao reproduzir" para gravar a janela em foco no início.
+- Na reprodução, o OpenMacro aguarda a janela aparecer (timeout) e só continua quando ela existe.
+- Se a janela não aparecer dentro do tempo, a reprodução para e o motivo fica em __last_error__ (segurança: evita clicar na janela errada).
+
+Agendamento
+- Informe HH:MM e clique "Agendar". O horário fica salvo e é rearmado ao abrir (se ainda estiver no futuro do dia).
+- "Cancelar" remove o agendamento.
+
+Editar a macro
+- Duplo-clique: edita a ação (parâmetros em JSON).
+- Arrastar e soltar: reordena.
+- Botões do painel: inserir, duplicar, excluir, mover, habilitar/desabilitar, desfazer/refazer.
+- Breakpoint (F12): pausa a reprodução na ação; "Continuar (F8)" avança.
+
+Ações úteis
+- wait_for_key: espera uma tecla/combo (ex.: ctrl+shift+k).
+- find_image_click / wait_for_image: localiza imagem na tela (use "Capturar imagem (região)").
+- window_focus/move/resize: garante a janela certa; tem timeout_s e on_timeout (stop/continue).
+
+Dicas de segurança
+- Teste com velocidade menor primeiro.
+- F11/Esc para parar em emergência.
+- Macros podem controlar mouse/teclado e executar comandos: só rode macros confiáveis.
+
+Atalhos
+- F9 gravar/parar | F10 tocar | F11/Esc parar | F8 continuar passo | F12 breakpoint | Ctrl+Z/Y desfazer/refazer
+"""
+
+
+class HelpDialog(tk.Toplevel):
+    def __init__(self, master):
+        super().__init__(master)
+        self.title(f"{APP_NAME} — Ajuda")
+        self.geometry("820x620")
+        self.transient(master)
+        frm = ttk.Frame(self, padding=10)
+        frm.pack(fill="both", expand=True)
+        top = ttk.Frame(frm)
+        top.pack(fill="x", pady=(0, 8))
+        ttk.Label(top, text="Ajuda do OpenMacro", font=("Segoe UI", 13, "bold")).pack(side="left")
+        ttk.Label(top, text="dicas, atalhos e como funciona", foreground="#666666").pack(side="left", padx=10)
+        txt = tk.Text(frm, wrap="word", font=("Segoe UI", 10), padx=8, pady=8)
+        sb = ttk.Scrollbar(frm, orient="vertical", command=txt.yview)
+        txt.configure(yscrollcommand=sb.set)
+        txt.pack(side="left", fill="both", expand=True)
+        sb.pack(side="right", fill="y")
+        txt.insert("1.0", HELP_TEXT)
+        txt.configure(state="disabled")
+        btns = ttk.Frame(self, padding=(10, 0, 10, 10))
+        btns.pack(fill="x")
+        ttk.Button(btns, text="Fechar", command=self.destroy).pack(side="right")
+
+
 class App(tk.Tk):
     def __init__(self) -> None:
         super().__init__()
@@ -1695,69 +1887,151 @@ class App(tk.Tk):
         self.protocol("WM_DELETE_WINDOW", self._on_close)
         self._refresh()
 
+    def _setup_style(self) -> None:
+        style = ttk.Style(self)
+        try:
+            # 'clam' gives consistent cross-platform look and respects custom colors better on Windows
+            if "clam" in style.theme_names():
+                style.theme_use("clam")
+        except Exception:
+            pass
+        base = ("Segoe UI", 9)
+        style.configure(".", font=base)
+        style.configure("TButton", padding=(8, 4))
+        style.configure("Tool.TButton", padding=(8, 4))
+        style.configure("Accent.TButton", padding=(10, 5), font=("Segoe UI", 9, "bold"))
+        style.configure("Danger.TButton", padding=(10, 5))
+        style.configure("Status.TLabel", padding=(6, 3))
+        style.configure("Count.TLabel", padding=(6, 3), foreground="#555555")
+        style.configure("Section.TLabelframe", padding=6)
+        style.configure("Section.TLabelframe.Label", font=("Segoe UI", 9, "bold"))
+        style.configure("Treeview", rowheight=24)
+        style.configure("Treeview.Heading", font=("Segoe UI", 9, "bold"))
+        self.configure(bg=style.lookup("TFrame", "background") or "#f5f6f8")
+
+    def _make_scrollable(self, parent):
+        container = ttk.Frame(parent)
+        canvas = tk.Canvas(container, highlightthickness=0, borderwidth=0)
+        vsb = ttk.Scrollbar(container, orient="vertical", command=canvas.yview)
+        inner = ttk.Frame(canvas)
+        inner.bind("<Configure>", lambda e: canvas.configure(scrollregion=canvas.bbox("all")))
+        win = canvas.create_window((0, 0), window=inner, anchor="nw")
+        canvas.configure(yscrollcommand=vsb.set)
+        canvas.bind("<Configure>", lambda e: canvas.itemconfigure(win, width=e.width))
+        def _on_wheel(event):
+            if canvas.winfo_exists():
+                canvas.yview_scroll(int(-1 * (event.delta / 120)), "units")
+        def _bind(_e=None):
+            canvas.bind_all("<MouseWheel>", _on_wheel)
+        def _unbind(_e=None):
+            try:
+                canvas.unbind_all("<MouseWheel>")
+            except Exception:
+                pass
+        canvas.bind("<Enter>", _bind)
+        canvas.bind("<Leave>", _unbind)
+        canvas.pack(side="left", fill="both", expand=True)
+        vsb.pack(side="right", fill="y")
+        return container, inner
+
     def _build_ui(self) -> None:
-        toolbar = ttk.Frame(self, padding=8)
+        self._setup_style()
+
+        # --- Toolbar (transporte + arquivo) ---
+        toolbar = ttk.Frame(self, padding=(10, 8, 10, 6))
         toolbar.pack(fill="x")
-        self.btn_record = ttk.Button(toolbar, text="● Gravar (F9)", command=self.toggle_record)
-        self.btn_record.pack(side="left", padx=3)
-        self.btn_play = ttk.Button(toolbar, text="▶ Tocar (F10)", command=self.play_all)
-        self.btn_play.pack(side="left", padx=3)
-        self.btn_play_sel = ttk.Button(toolbar, text="▶ Do selecionado", command=self.play_selected)
-        self.btn_play_sel.pack(side="left", padx=3)
-        self.btn_stop = ttk.Button(toolbar, text="■ Parar (F11/Esc)", command=self.stop_play)
-        self.btn_stop.pack(side="left", padx=3)
-        ttk.Separator(toolbar, orient="vertical").pack(side="left", fill="y", padx=8)
-        ttk.Button(toolbar, text="Novo", command=self.new_macro).pack(side="left", padx=2)
-        ttk.Button(toolbar, text="Abrir", command=self.load_macro).pack(side="left", padx=2)
-        ttk.Button(toolbar, text="Salvar", command=self.save_macro).pack(side="left", padx=2)
-        ttk.Button(toolbar, text="Salvar como", command=self.save_macro_as).pack(side="left", padx=2)
-        ttk.Button(toolbar, text="Exportar CSV", command=self.export_csv).pack(side="left", padx=2)
-        ttk.Separator(toolbar, orient="vertical").pack(side="left", fill="y", padx=8)
-        ttk.Button(toolbar, text="Configurações", command=self.open_settings).pack(side="left", padx=2)
+        transport = ttk.Frame(toolbar)
+        transport.pack(side="left")
+        self.btn_record = ttk.Button(transport, text="●  Gravar (F9)", command=self.toggle_record, style="Accent.TButton")
+        self.btn_record.pack(side="left", padx=(0, 4))
+        self.btn_play = ttk.Button(transport, text="▶  Tocar (F10)", command=self.play_all, style="Accent.TButton")
+        self.btn_play.pack(side="left", padx=4)
+        self.btn_play_sel = ttk.Button(transport, text="▶  Do selecionado", command=self.play_selected)
+        self.btn_play_sel.pack(side="left", padx=4)
+        self.btn_stop = ttk.Button(transport, text="■  Parar (F11/Esc)", command=self.stop_play)
+        self.btn_stop.pack(side="left", padx=4)
 
-        opts = ttk.Frame(self, padding=(8, 0, 8, 6))
-        opts.pack(fill="x")
-        ttk.Label(opts, text="Velocidade:").pack(side="left")
-        self.speed_var = tk.StringVar(value="1.0")
-        ttk.Spinbox(opts, from_=0.1, to=16.0, increment=0.1, textvariable=self.speed_var, width=6).pack(side="left", padx=4)
-        ttk.Label(opts, text="Repetições:").pack(side="left")
-        self.repeat_var = tk.StringVar(value="1")
-        ttk.Spinbox(opts, from_=1, to=99999, increment=1, textvariable=self.repeat_var, width=6).pack(side="left", padx=4)
-        self.record_moves_var = tk.BooleanVar(value=True)
-        ttk.Checkbutton(opts, text="Gravar movimentos do mouse", variable=self.record_moves_var).pack(side="left", padx=8)
-        self.consolidate_var = tk.BooleanVar(value=True)
-        ttk.Checkbutton(opts, text="Consolidar movimentos", variable=self.consolidate_var).pack(side="left", padx=8)
-        self.play_moves_var = tk.BooleanVar(value=True)
-        ttk.Checkbutton(opts, text="Reproduzir movimentos", variable=self.play_moves_var).pack(side="left", padx=8)
-        self.smooth_var = tk.BooleanVar(value=False)
-        ttk.Checkbutton(opts, text="Suavizar movimentos", variable=self.smooth_var).pack(side="left", padx=8)
-        self.restore_window_var = tk.BooleanVar(value=False)
-        ttk.Checkbutton(opts, text="Restaurar janela gravada", variable=self.restore_window_var).pack(side="left", padx=8)
-        self.post_beep_var = tk.BooleanVar(value=False)
-        ttk.Checkbutton(opts, text="Beep ao terminar", variable=self.post_beep_var).pack(side="left", padx=8)
+        ttk.Separator(toolbar, orient="vertical").pack(side="left", fill="y", padx=10)
+        files = ttk.Frame(toolbar)
+        files.pack(side="left")
+        ttk.Button(files, text="Novo", command=self.new_macro).pack(side="left", padx=2)
+        ttk.Button(files, text="Abrir…", command=self.load_macro).pack(side="left", padx=2)
+        ttk.Button(files, text="Salvar", command=self.save_macro).pack(side="left", padx=2)
+        ttk.Button(files, text="Salvar como…", command=self.save_macro_as).pack(side="left", padx=2)
+        ttk.Button(files, text="Exportar CSV", command=self.export_csv).pack(side="left", padx=2)
 
-        opts2 = ttk.Frame(self, padding=(8, 0, 8, 6))
-        opts2.pack(fill="x")
+        ttk.Separator(toolbar, orient="vertical").pack(side="left", fill="y", padx=10)
+        btn_settings = ttk.Button(toolbar, text="⚙  Configurações", command=self.open_settings)
+        btn_settings.pack(side="left", padx=2)
+        btn_help = ttk.Button(toolbar, text="❓  Ajuda", command=self.open_help)
+        btn_help.pack(side="left", padx=2)
+
+        hint = ttk.Label(toolbar, text="Dica: duplo-clique edita • arraste para reordenar • F12 breakpoint", foreground="#666666")
+        hint.pack(side="right", padx=6)
+
+        # Tooltips (toolbar)
+        self._tip(self.btn_record, "Gravar (F9): inicia/para a captura de mouse e teclado.\nComo usar: clique aqui (ou F9), execute a tarefa, depois pressione F9 para parar.\nRespeita os filtros de Gravação (teclado/cliques/movimentos) e pode capturar a janela em foco.")
+        self._tip(self.btn_play, "Tocar (F10): reproduz a macro inteira, do início.\nUsa Velocidade/Repetições e as opções de Reprodução.\nPare a qualquer momento com F11/Esc.")
+        self._tip(self.btn_play_sel, "Tocar do selecionado: começa a reprodução a partir da ação marcada na lista.\nÚtil para testar um trecho sem rodar a macro inteira.")
+        self._tip(self.btn_stop, "Parar (F11/Esc): interrompe a gravação/reprodução imediatamente.\nUse como parada de emergência se o mouse/teclado estiverem automatizados.")
+        self._tip(btn_settings, "Configurações: define Tesseract/tessdata (OCR), endpoint/modelo de IA e chave.\nA chave de IA fica salva só no config local (não vai para o JSON da macro).")
+        self._tip(btn_help, "Ajuda: abre o guia rápido com passo a passo, atalhos e dicas de segurança.")
+
+        # --- Opções (agrupadas) ---
+        opts_wrap = ttk.Frame(self, padding=(10, 0, 10, 6))
+        opts_wrap.pack(fill="x")
+
+        rec_box = ttk.LabelFrame(opts_wrap, text="Gravação", style="Section.TLabelframe", padding=6)
+        rec_box.pack(side="left", fill="x", expand=True, padx=(0, 6))
         self.record_keys_var = tk.BooleanVar(value=True)
-        ttk.Checkbutton(opts2, text="Gravar teclado", variable=self.record_keys_var).pack(side="left", padx=8)
+        ttk.Checkbutton(rec_box, text="Teclado", variable=self.record_keys_var).pack(side="left", padx=6)
         self.record_clicks_var = tk.BooleanVar(value=True)
-        ttk.Checkbutton(opts2, text="Gravar cliques/scroll", variable=self.record_clicks_var).pack(side="left", padx=8)
-        ttk.Label(opts2, text="Agendar início (HH:MM):").pack(side="left", padx=(12, 2))
+        ttk.Checkbutton(rec_box, text="Cliques/scroll", variable=self.record_clicks_var).pack(side="left", padx=6)
+        self.record_moves_var = tk.BooleanVar(value=True)
+        ttk.Checkbutton(rec_box, text="Movimentos do mouse", variable=self.record_moves_var).pack(side="left", padx=6)
+        self.consolidate_var = tk.BooleanVar(value=True)
+        ttk.Checkbutton(rec_box, text="Consolidar movimentos", variable=self.consolidate_var).pack(side="left", padx=6)
+        self.restore_window_var = tk.BooleanVar(value=bool(self.engine.settings.get("restore_window", DEFAULTS["restore_window"])))
+        ttk.Checkbutton(rec_box, text="Capturar janela e exigir ao reproduzir", variable=self.restore_window_var).pack(side="left", padx=6)
+
+        play_box = ttk.LabelFrame(opts_wrap, text="Reprodução", style="Section.TLabelframe", padding=6)
+        play_box.pack(side="left", fill="x", padx=(0, 6))
+        ttk.Label(play_box, text="Velocidade").pack(side="left", padx=(4, 2))
+        self.speed_var = tk.StringVar(value="1.0")
+        ttk.Spinbox(play_box, from_=0.1, to=16.0, increment=0.1, textvariable=self.speed_var, width=5).pack(side="left", padx=(0, 8))
+        ttk.Label(play_box, text="Repetições").pack(side="left", padx=(0, 2))
+        self.repeat_var = tk.StringVar(value="1")
+        ttk.Spinbox(play_box, from_=1, to=99999, increment=1, textvariable=self.repeat_var, width=6).pack(side="left", padx=(0, 8))
+        self.play_moves_var = tk.BooleanVar(value=True)
+        ttk.Checkbutton(play_box, text="Movimentos", variable=self.play_moves_var).pack(side="left", padx=4)
+        self.smooth_var = tk.BooleanVar(value=False)
+        ttk.Checkbutton(play_box, text="Suavizar", variable=self.smooth_var).pack(side="left", padx=4)
+        self.post_beep_var = tk.BooleanVar(value=False)
+        ttk.Checkbutton(play_box, text="Beep ao terminar", variable=self.post_beep_var).pack(side="left", padx=4)
+
+        sched_box = ttk.LabelFrame(opts_wrap, text="Agendamento", style="Section.TLabelframe", padding=6)
+        sched_box.pack(side="left", fill="x")
+        ttk.Label(sched_box, text="Início (HH:MM)").pack(side="left", padx=(4, 4))
         self.schedule_var = tk.StringVar(value="")
-        ttk.Entry(opts2, textvariable=self.schedule_var, width=8).pack(side="left")
-        ttk.Button(opts2, text="Agendar ▶", command=self.schedule_play).pack(side="left", padx=4)
-        ttk.Button(opts2, text="Cancelar agenda", command=self.cancel_schedule).pack(side="left", padx=2)
+        ttk.Entry(sched_box, textvariable=self.schedule_var, width=7).pack(side="left", padx=(0, 4))
+        self.btn_schedule = ttk.Button(sched_box, text="Agendar ▶", command=self.schedule_play)
+        self.btn_schedule.pack(side="left", padx=2)
+        self.btn_cancel_sched = ttk.Button(sched_box, text="Cancelar", command=self.cancel_schedule)
+        self.btn_cancel_sched.pack(side="left", padx=2)
+        self._tip(self.btn_schedule, "Agendar: programa a reprodução para o horário HH:MM de hoje.\nSe o horário já passou, pode aguardar a próxima ocorrência conforme a lógica do agendamento.\nO horário fica salvo na configuração.")
+        self._tip(self.btn_cancel_sched, "Cancelar agenda: remove o agendamento pendente e limpa o horário salvo.")
 
+        # --- Main area ---
         main = ttk.Panedwindow(self, orient="horizontal")
-        main.pack(fill="both", expand=True, padx=8, pady=4)
+        main.pack(fill="both", expand=True, padx=10, pady=(0, 6))
 
-        left = ttk.Frame(main)
+        left = ttk.LabelFrame(main, text="Lista de ações (ordem de execução)", style="Section.TLabelframe", padding=4)
         main.add(left, weight=4)
         cols = ("idx", "on", "bp", "delay", "type", "details")
         self.tree = ttk.Treeview(left, columns=cols, show="headings", selectmode="extended")
-        for c, t, w, a in [("idx","#",50,"e"),("on","On",40,"center"),("bp","BP",34,"center"),("delay","Delay ms",80,"e"),("type","Tipo",150,"w"),("details","Detalhes",680,"w")]:
+        for c, t, w, a in [("idx","#",50,"e"),("on","On",40,"center"),("bp","BP",40,"center"),("delay","Delay ms",80,"e"),("type","Tipo",160,"w"),("details","Detalhes",700,"w")]:
             self.tree.heading(c, text=t)
-            self.tree.column(c, width=w, anchor=a)
+            self.tree.column(c, width=w, anchor=a, stretch=(c == "details"))
         self.tree.tag_configure("mouse", background="#e8f1fb")
         self.tree.tag_configure("keyboard", background="#e9f7ec")
         self.tree.tag_configure("control", background="#fdf3e3")
@@ -1769,48 +2043,128 @@ class App(tk.Tk):
         self.tree.bind("<ButtonPress-1>", self._tree_drag_start)
         self.tree.bind("<ButtonRelease-1>", self._tree_drag_drop)
         vsb = ttk.Scrollbar(left, orient="vertical", command=self.tree.yview)
-        self.tree.configure(yscrollcommand=vsb.set)
-        self.tree.pack(side="left", fill="both", expand=True)
-        vsb.pack(side="right", fill="y")
+        hsb = ttk.Scrollbar(left, orient="horizontal", command=self.tree.xview)
+        self.tree.configure(yscrollcommand=vsb.set, xscrollcommand=hsb.set)
+        self.tree.grid(row=0, column=0, sticky="nsew")
+        vsb.grid(row=0, column=1, sticky="ns")
+        hsb.grid(row=1, column=0, sticky="ew")
+        left.rowconfigure(0, weight=1)
+        left.columnconfigure(0, weight=1)
         self.tree.bind("<Double-1>", lambda e: self.edit_selected())
         self.tree.bind("<Delete>", lambda e: self.delete_selected())
 
-        right = ttk.Frame(main, padding=6)
-        main.add(right, weight=1)
-        ttk.Label(right, text="Ações").pack(anchor="w")
+        right_outer = ttk.LabelFrame(main, text="Ações rápidas", style="Section.TLabelframe", padding=4)
+        main.add(right_outer, weight=1)
+        right_container, right = self._make_scrollable(right_outer)
+        right_container.pack(fill="both", expand=True)
+
+        def section(title):
+            frm = ttk.LabelFrame(right, text=title, style="Section.TLabelframe", padding=4)
+            frm.pack(fill="x", pady=(0, 6))
+            return frm
+
+        def b(parent, label, cmd):
+            ttk.Button(parent, text=label, command=cmd).pack(fill="x", pady=2)
+
+        sec_edit = section("Editar")
         for label, cmd in [
-            ("Editar", self.edit_selected),
-            ("Inserir ação...", self.insert_action),
+            ("Editar… (duplo-clique)", self.edit_selected),
+            ("Inserir ação…", self.insert_action),
             ("Duplicar", self.duplicate_selected),
             ("Excluir", self.delete_selected),
             ("Mover ↑", self.move_up),
             ("Mover ↓", self.move_down),
             ("Habilitar/Desabilitar", self.toggle_enabled),
-            ("Capturar imagem (região)", self.capture_image_region),
-            ("Capturar screenshot", self.capture_screenshot),
-            ("Inserir OCR", lambda: self.quick_insert("ocr")),
-            ("Inserir clique por imagem", lambda: self.quick_insert("find_image_click")),
-            ("Inserir abrir URL", lambda: self.quick_insert("open_url")),
-            ("Inserir digitar texto", lambda: self.quick_insert("type_text")),
-            ("Inserir hotkey", lambda: self.quick_insert("hotkey")),
-            ("Inserir comando", lambda: self.quick_insert("run_command")),
             ("↶ Desfazer (Ctrl+Z)", self.undo),
             ("↷ Refazer (Ctrl+Y)", self.redo),
+        ]:
+            b(sec_edit, label, cmd)
+
+        sec_insert = section("Inserir rápido")
+        for label, cmd in [
+            ("Capturar imagem (região)", self.capture_image_region),
+            ("Capturar screenshot", self.capture_screenshot),
+            ("OCR (ler texto)", lambda: self.quick_insert("ocr")),
+            ("Clique por imagem", lambda: self.quick_insert("find_image_click")),
+            ("Abrir URL", lambda: self.quick_insert("open_url")),
+            ("Digitar texto", lambda: self.quick_insert("type_text")),
+            ("Hotkey", lambda: self.quick_insert("hotkey")),
+            ("Comando", lambda: self.quick_insert("run_command")),
+        ]:
+            b(sec_insert, label, cmd)
+
+        sec_run = section("Execução")
+        for label, cmd in [
             ("● Breakpoint (F12)", self.toggle_breakpoint),
             ("▷ Passo a passo", self.play_step),
             ("Continuar (F8)", self.advance_step),
-            ("Buscar/Substituir...", self.open_find),
-            ("Variáveis...", self.open_variables),
+        ]:
+            b(sec_run, label, cmd)
+
+        sec_tools = section("Ferramentas")
+        for label, cmd in [
+            ("Buscar/Substituir…", self.open_find),
+            ("Variáveis…", self.open_variables),
             ("Mostrar trajeto do mouse", self.show_mouse_path),
         ]:
-            ttk.Button(right, text=label, command=cmd).pack(fill="x", pady=2)
+            b(sec_tools, label, cmd)
 
-        bottom = ttk.Frame(self, padding=(8, 4, 8, 8))
+        # --- Status bar ---
+        bottom = ttk.Frame(self, padding=(10, 4, 10, 8))
         bottom.pack(fill="x")
-        self.status_var = tk.StringVar(value="Pronto. Grave (F9), edite a lista, toque (F10).")
-        ttk.Label(bottom, textvariable=self.status_var).pack(side="left", fill="x", expand=True)
+        self.status_var = tk.StringVar(value="Pronto. Dica: F9 grava • F10 toca • F11 para • duplo-clique edita uma ação.")
+        status_lbl = ttk.Label(bottom, textvariable=self.status_var, style="Status.TLabel", relief="sunken", anchor="w")
+        status_lbl.pack(side="left", fill="x", expand=True, padx=(0, 8))
         self.count_var = tk.StringVar(value="0 ações")
-        ttk.Label(bottom, textvariable=self.count_var).pack(side="right")
+        ttk.Label(bottom, textvariable=self.count_var, style="Count.TLabel", relief="sunken", anchor="e", width=14).pack(side="right")
+
+        # Tooltips por texto (opções e painel)
+        tips = {
+            "Teclado": "Grava teclas pressionadas/soltas (key down/up).\nDesmarque para não registrar digitação/atalhos durante a gravação.",
+            "Cliques/scroll": "Grava cliques do mouse e rolagem (scroll).\nDesmarque para ignorar cliques/scroll ao gravar.",
+            "Movimentos do mouse": "Grava movimentos do cursor.\nPode gerar muitas ações; combine com 'Consolidar movimentos'.",
+            "Consolidar movimentos": "Reduz movimentos consecutivos do mouse em menos ações.\nDeixa a macro menor e mais fácil de editar.",
+            "Capturar janela e exigir ao reproduzir": "Captura a janela em foco no início da gravação e insere ações de foco/redimensionamento.\nNa reprodução, espera a janela aparecer e PARA se ela não aparecer (evita clicar na janela errada).",
+            "Velocidade": "Multiplicador de velocidade da reprodução (1.0 = normal, 2.0 = 2x mais rápido).",
+            "Repetições": "Quantas vezes a macro será executada.",
+            "Movimentos": "Se desmarcado, ignora ações de movimento do mouse na reprodução (executa só cliques/teclas/etc.).",
+            "Suavizar": "Suaviza o trajeto do mouse entre pontos ao reproduzir movimentos.",
+            "Beep ao terminar": "Toca um beep quando a reprodução terminar.",
+            "Início (HH:MM)": "Horário para iniciar a reprodução automaticamente (formato 24h, ex.: 14:30).",
+            "Editar… (duplo-clique)": "Abre a ação selecionada para editar tipo, delay e parâmetros (JSON).",
+            "Inserir ação…": "Insere uma nova ação na posição escolhida (por tipo).",
+            "Duplicar": "Duplica as ações selecionadas.",
+            "Excluir": "Remove as ações selecionadas.",
+            "Mover ↑": "Move a ação selecionada para cima na sequência.",
+            "Mover ↓": "Move a ação selecionada para baixo na sequência.",
+            "Habilitar/Desabilitar": "Ativa/desativa a ação sem apagar. Ações desativadas são puladas na reprodução.",
+            "↶ Desfazer (Ctrl+Z)": "Desfaz a última alteração na lista de ações.",
+            "↷ Refazer (Ctrl+Y)": "Refaz uma alteração desfeita.",
+            "Capturar imagem (região)": "Permite selecionar uma região da tela para salvar como imagem.\nÚtil para criar ações de clique/espera por imagem.",
+            "Capturar screenshot": "Captura a tela (screenshot) e cria a ação correspondente.",
+            "OCR (ler texto)": "Insere ação de OCR para ler texto de uma região da tela (requer Tesseract).",
+            "Clique por imagem": "Insere ação que procura uma imagem na tela e clica quando encontrar.",
+            "Abrir URL": "Insere ação para abrir uma URL no navegador.",
+            "Digitar texto": "Insere ação para digitar um texto automaticamente.",
+            "Hotkey": "Insere ação de atalho de teclado (ex.: ctrl+c, alt+tab).",
+            "Comando": "Insere ação para executar um comando do sistema.\nAtenção: só use macros/comandos confiáveis.",
+            "● Breakpoint (F12)": "Marca/desmarca breakpoint na ação selecionada. A reprodução pausa ali.",
+            "▷ Passo a passo": "Executa uma ação por vez para depuração.",
+            "Continuar (F8)": "Continua a execução após uma pausa/breakpoint.",
+            "Buscar/Substituir…": "Localiza texto nas ações e permite substituir.",
+            "Variáveis…": "Mostra as variáveis atuais do engine (útil para depurar macros com {variaveis}).",
+            "Mostrar trajeto do mouse": "Exibe sobreposição com o trajeto dos movimentos de mouse gravados.",
+        }
+        def _walk(w):
+            for c in w.winfo_children():
+                try:
+                    txt = c.cget("text")
+                except Exception:
+                    txt = None
+                if txt and txt in tips:
+                    self._tip(c, tips[txt])
+                _walk(c)
+        _walk(self)
 
 
 
@@ -1862,6 +2216,7 @@ class App(tk.Tk):
             "<esc>": lambda: self.after(0, self.stop_play),
             "<f8>": lambda: self.after(0, self.advance_step),
             "<f12>": lambda: self.after(0, self.toggle_breakpoint),
+            "<f1>": lambda: self.after(0, self.open_help),
         }
         try:
             self._hotkey_listener = keyboard.GlobalHotKeys(mapping)
@@ -1873,6 +2228,7 @@ class App(tk.Tk):
             self.bind_all("<Escape>", lambda e: self.stop_play())
             self.bind_all("<F8>", lambda e: self.advance_step())
             self.bind_all("<F12>", lambda e: self.toggle_breakpoint())
+            self.bind_all("<F1>", lambda e: self.open_help())
         self.tree.bind("<Control-z>", lambda e: (self.undo(), "break")[1])
         self.tree.bind("<Control-y>", lambda e: (self.redo(), "break")[1])
 
@@ -1897,8 +2253,8 @@ class App(tk.Tk):
             if rec_win:
                 title, wx, wy, ww, wh = rec_win
                 actions = [
-                    Action(kind="window_focus", params={"title_contains": title}, delay_ms=0),
-                    Action(kind="window_move_resize", params={"title_contains": title, "x": wx, "y": wy, "w": ww, "h": wh}, delay_ms=0),
+                    Action(kind="window_focus", params={"title_contains": title, "timeout_s": 30, "on_timeout": "stop"}, delay_ms=0),
+                    Action(kind="window_move_resize", params={"title_contains": title, "x": wx, "y": wy, "w": ww, "h": wh, "timeout_s": 10, "on_timeout": "stop"}, delay_ms=0),
                 ] + actions
             self._push_undo()
             if self.actions:
@@ -2584,6 +2940,15 @@ class App(tk.Tk):
             self._save_config_now()
             self._set_status(f"Configurações salvas em {config_path()}")
 
+    def open_help(self) -> None:
+        HelpDialog(self)
+
+    def _tip(self, widget, text: str) -> None:
+        try:
+            Tooltip(widget, text)
+        except Exception:
+            pass
+
     def _on_close(self) -> None:
         try:
             self._save_config_now()
@@ -2621,6 +2986,7 @@ def run_cli(args: list[str]) -> int:
     import argparse
     _attach_console()
     ap = argparse.ArgumentParser(prog="openmacro", description="OpenMacro - macro recorder/player")
+    ap.add_argument("--version", action="version", version=f"OpenMacro {VERSION}")
     ap.add_argument("macro", nargs="?", help="Arquivo .json da macro para executar")
     ap.add_argument("--play", action="store_true", help="Executa a macro e sai")
     ap.add_argument("--speed", type=float, default=1.0)
@@ -2638,7 +3004,7 @@ def run_cli(args: list[str]) -> int:
     actions = [Action.from_dict(d) for d in payload.get("actions", [])]
     if ns.list:
         for i, a in enumerate(actions, 1):
-            print(f"{i:4d}  {a.delay_ms:6d}ms  {a.kind:20s}  {a.summary()}")
+            _safe_print(f"{i:4d}  {a.delay_ms:6d}ms  {a.kind:20s}  {a.summary()}")
         return 0
     if ns.export_csv:
         import csv
@@ -2647,7 +3013,7 @@ def run_cli(args: list[str]) -> int:
             w.writerow(['index','enabled','delay_ms','kind','summary','params_json'])
             for i, a in enumerate(actions, 1):
                 w.writerow([i, a.enabled, a.delay_ms, a.kind, a.summary(), json.dumps(a.params, ensure_ascii=False)])
-        print(f"CSV salvo: {ns.export_csv}")
+        _safe_print(f"CSV salvo: {ns.export_csv}")
         return 0
     if ns.play:
         if ns.schedule:
@@ -2656,9 +3022,9 @@ def run_cli(args: list[str]) -> int:
                 if not (0 <= hh <= 23 and 0 <= mm <= 59):
                     raise ValueError("fora do intervalo")
             except Exception:
-                print("--schedule inválido; use HH:MM (00:00-23:59)")
+                _safe_print("--schedule inválido; use HH:MM (00:00-23:59)")
                 return 2
-            print(f"Agendado para {hh:02d}:{mm:02d}. Aguardando...")
+            _safe_print(f"Agendado para {hh:02d}:{mm:02d}. Aguardando...")
             while True:
                 t = time.localtime()
                 if (t.tm_hour, t.tm_min) == (hh, mm):
@@ -2674,7 +3040,7 @@ def run_cli(args: list[str]) -> int:
         eng.play(actions, speed=ns.speed, repeat=ns.repeat, play_moves=not ns.no_moves, on_done=on_done)
         done.wait()
         st = str(status.get('s'))
-        print('status:', st)
+        _safe_print('status:', st)
         return 1 if st.startswith('error') else 0
     # default: open GUI with macro loaded
     return -2

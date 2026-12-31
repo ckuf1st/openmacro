@@ -4,6 +4,16 @@ Gravador e editor de macros/automação open source para Windows (alternativa li
 
 **Portable e sem administrador:** o `OpenMacro.exe` (onefile) declara `requestedExecutionLevel = asInvoker` no manifesto — nunca pede UAC — e grava tudo (config, macros, imagens) onde o usuário tenha permissão: pasta do próprio exe (se gravável) ou `%APPDATA%\OpenMacro`. O pacote `OpenMacro-portable.zip` leva o Tesseract junto (`tesseract\` + `tessdata\`), então não exige instalação.
 
+## Novidades locais (v0.4.3, ainda não publicadas no release v0.4.0)
+
+- UX/UI mais clara: seções gravador/reprodução/agenda, barra de status, painel de ações com rolagem.
+- Ícones nos botões/menus e tooltip ao passar o mouse explicando o que cada ação faz.
+- Menu **Ajuda** (`F1`) com guia rápido e avisos.
+- **Capturar janela e exigir ao reproduzir** (padrão ligado): grava foco/tamanho da janela e, na reprodução, espera a janela aparecer; se não aparecer dentro do timeout, para (evita clique na janela errada).
+- OCR validado no engine com `tessdata` portátil (`por+eng`) em teste local.
+- Guarda de janela validada: janela real encontrada/focada e caso "janela ausente" retorna STOP.
+- CLI: `--version`.
+
 ## Funcionalidades
 - **Gravar** mouse (movimento, clique, scroll) e teclado (down/up) com hotkey global **F9** (gravar/parar).
   - Filtros de gravação: gravar teclado, gravar cliques/scroll, gravar movimentos do mouse.
@@ -34,7 +44,7 @@ Gravador e editor de macros/automação open source para Windows (alternativa li
   - **Política de timeout** nas esperas (`find_text_click`, `wait_for_text_on_screen`, `wait_for_pixel`, `wait_for_file`, `wait_for_image`, `find_image_click`, `ai_find_object`, `wait_for_key`): parâmetro `on_timeout` = `continue` (padrão, segue a macro) ou `stop` (interrompe a reprodução). O motivo fica em `{__last_error__}`.
 - **Captura de região**: ferramenta na UI para capturar uma região da tela e salvar PNG (e já criar ação “clicar por imagem”).
 - **Salvar/abrir** em JSON (`.json`) versionável/editável; **exportar CSV**. A chave de IA **não** vai para o JSON da macro.
-- **CLI**: `OpenMacro.exe macro.json --play --speed 1.0 --repeat 1 --no-moves`, `--schedule HH:MM`, `--list`, `--export-csv out.csv`.
+- **CLI**: `OpenMacro.exe macro.json --play --speed 1.0 --repeat 1 --no-moves`, `--schedule HH:MM`, `--list`, `--export-csv out.csv`, `--version`.
 
 ## Requisitos
 - Python 3.10+ (Windows recomendado).
@@ -72,6 +82,13 @@ python -m pip install pytest
 python -m pytest tests -q
 ```
 Cobertura: modelo Action/summary de todos os tipos, variáveis/if_goto/repeat/goto (inclui regressão da pilha de repeat), política de timeout, combos de `wait_for_key` (com listener real e timeout), guarda de recursão do `embed_macro`, roundtrip de config, CLI (`--list`, `--export-csv`, `--schedule` inválido, `--play`) e fumaça da GUI (undo/redo, snapshot sem chave, agendar/cancelar).
+
+## Solução de problemas
+
+- **O EXE demora para abrir (primeira vez):** build onefile do PyInstaller extrai arquivos para temp; aguarde alguns segundos. O código-fonte (`python openmacro.py`) abre mais rápido.
+- **OCR não funciona:** confirme `tesseract/tesseract.exe` e `tessdata/por.traineddata` no pacote portátil, ou configure o caminho em Configurações.
+- **Macro clica na janela errada:** deixe ligado "Capturar janela e exigir ao reproduzir" e use ações de janela com `timeout_s`.
+- **Atalho global não funciona:** pode conflitar com outro app; execute o OpenMacro normalmente (sem admin).
 
 ## Build do EXE (Windows)
 ```bat
