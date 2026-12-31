@@ -1,0 +1,10 @@
+pynput
+pillow
+opencv-python
+numpy
+requests
+beautifulsoup4
+pytesseract
+pywin32
+# build do EXE:
+pyinstaller
