@@ -271,8 +271,8 @@ def default_params(kind: str) -> dict[str, Any]:
         "delay": {"ms": 1000},
         "screenshot": {"path": "screenshot.png", "region": None},
         "ocr": {"region": None, "lang": "eng", "var": "ocr_text"},
-        "find_image_click": {"image": "target.png", "confidence": 0.85, "timeout_s": 10, "button": "left", "on_timeout": "continue", "wait_until_found": False},
-        "wait_for_image": {"image": "target.png", "confidence": 0.85, "timeout_s": 10, "on_timeout": "continue", "wait_until_found": False},
+        "find_image_click": {"image": "target.png", "confidence": 0.75, "timeout_s": 10, "button": "left", "on_timeout": "continue", "wait_until_found": False},
+        "wait_for_image": {"image": "target.png", "confidence": 0.75, "timeout_s": 10, "on_timeout": "continue", "wait_until_found": False},
         "open_url": {"url": "https://example.com"},
         "run_command": {"command": "notepad.exe", "wait": False},
         "window_focus": {"title_contains": "Notepad", "timeout_s": 30, "on_timeout": "stop"},
@@ -559,7 +559,7 @@ class Recorder:
             if img_path:
                 self._emit("find_image_click", {
                     "image": img_path,
-                    "confidence": 0.85,
+                    "confidence": 0.75,
                     "timeout_s": 10,
                     "button": button_name,
                     "on_timeout": "stop",
