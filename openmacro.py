@@ -2169,7 +2169,7 @@ class App(tk.Tk):
         opts_wrap.pack(fill="x")
 
         rec_box = ttk.LabelFrame(opts_wrap, text="Gravação", style="Section.TLabelframe", padding=6)
-        rec_box.pack(side="left", fill="x", expand=True, padx=(0, 6))
+        rec_box.pack(fill="x", expand=False, padx=(0, 0), pady=(0, 6))
         self.record_keys_var = tk.BooleanVar(value=True)
         ttk.Checkbutton(rec_box, text="Teclado", variable=self.record_keys_var).pack(side="left", padx=6)
         self.record_clicks_var = tk.BooleanVar(value=True)
@@ -2185,7 +2185,10 @@ class App(tk.Tk):
         self.restore_window_var = tk.BooleanVar(value=bool(self.engine.settings.get("restore_window", DEFAULTS["restore_window"])))
         ttk.Checkbutton(rec_box, text="Capturar janela e exigir ao reproduzir", variable=self.restore_window_var).pack(side="left", padx=6)
 
-        play_box = ttk.LabelFrame(opts_wrap, text="Reprodução", style="Section.TLabelframe", padding=6)
+        opts_row2 = ttk.Frame(opts_wrap)
+        opts_row2.pack(fill="x")
+
+        play_box = ttk.LabelFrame(opts_row2, text="Reprodução", style="Section.TLabelframe", padding=6)
         play_box.pack(side="left", fill="x", padx=(0, 6))
         ttk.Label(play_box, text="Velocidade").pack(side="left", padx=(4, 2))
         self.speed_var = tk.StringVar(value="1.0")
@@ -2200,7 +2203,7 @@ class App(tk.Tk):
         self.post_beep_var = tk.BooleanVar(value=False)
         ttk.Checkbutton(play_box, text="Beep ao terminar", variable=self.post_beep_var).pack(side="left", padx=4)
 
-        sched_box = ttk.LabelFrame(opts_wrap, text="Agendamento", style="Section.TLabelframe", padding=6)
+        sched_box = ttk.LabelFrame(opts_row2, text="Agendamento", style="Section.TLabelframe", padding=6)
         sched_box.pack(side="left", fill="x")
         ttk.Label(sched_box, text="Início (HH:MM)").pack(side="left", padx=(4, 4))
         self.schedule_var = tk.StringVar(value="")
