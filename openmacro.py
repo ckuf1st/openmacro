@@ -265,7 +265,7 @@ def default_params(kind: str) -> dict[str, Any]:
         "mouse_scroll": {"x": 0, "y": 0, "dx": 0, "dy": -1},
         "key_down": {"key": {"kind": "char", "value": "a"}},
         "key_up": {"key": {"kind": "char", "value": "a"}},
-        "type_text": {"text": "Hello world"},
+        "type_text": {"text": "Hello world", "mode": "auto"},
         "hotkey": {"keys": ["ctrl", "c"]},
         "delay": {"ms": 1000},
         "screenshot": {"path": "screenshot.png", "region": None},
@@ -354,7 +354,9 @@ class Action:
             return f"tecla {st} {key.get('value')}"
         if k == "type_text":
             t = str(p.get("text", ""))
-            return f"digitar texto: {t[:50]}{'…' if len(t)>50 else ''}"
+            mode = str(p.get("mode", "auto") or "auto")
+            m = f" [{mode}]" if mode != "auto" else ""
+            return f"digitar texto{m}: {t[:50]}{'…' if len(t)>50 else ''}"
         if k == "hotkey":
             return f"hotkey: {'+'.join(p.get('keys',[]))}"
         if k == "delay":
