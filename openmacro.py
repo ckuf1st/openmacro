@@ -144,6 +144,7 @@ DEFAULTS = {
     "speed": 1.0,
     "repeat": 1,
     "record_click_images": False,
+    "record_click_image_wait_until_found": False,
     "record_moves": True,
     "consolidate_moves": True,
     "play_moves": True,
@@ -270,8 +271,8 @@ def default_params(kind: str) -> dict[str, Any]:
         "delay": {"ms": 1000},
         "screenshot": {"path": "screenshot.png", "region": None},
         "ocr": {"region": None, "lang": "eng", "var": "ocr_text"},
-        "find_image_click": {"image": "target.png", "confidence": 0.85, "timeout_s": 10, "button": "left", "on_timeout": "continue"},
-        "wait_for_image": {"image": "target.png", "confidence": 0.85, "timeout_s": 10, "on_timeout": "continue"},
+        "find_image_click": {"image": "target.png", "confidence": 0.85, "timeout_s": 10, "button": "left", "on_timeout": "continue", "wait_until_found": False},
+        "wait_for_image": {"image": "target.png", "confidence": 0.85, "timeout_s": 10, "on_timeout": "continue", "wait_until_found": False},
         "open_url": {"url": "https://example.com"},
         "run_command": {"command": "notepad.exe", "wait": False},
         "window_focus": {"title_contains": "Notepad", "timeout_s": 30, "on_timeout": "stop"},
@@ -366,9 +367,11 @@ class Action:
         if k == "ocr":
             return f"OCR ({p.get('lang')}) -> ${p.get('var')}"
         if k == "find_image_click":
-            return f"achar imagem {p.get('image')} e clicar (conf {p.get('confidence')})"
+            w = " aguardar até achar" if p.get('wait_until_found') else f" timeout {p.get('timeout_s')}s"
+            return f"achar imagem {p.get('image')} e clicar (conf {p.get('confidence')},{w})"
         if k == "wait_for_image":
-            return f"esperar imagem {p.get('image')} (timeout {p.get('timeout_s')}s)"
+            w = "aguardar até achar" if p.get('wait_until_found') else f"timeout {p.get('timeout_s')}s"
+            return f"esperar imagem {p.get('image')} ({w})"
         if k == "open_url":
             return f"abrir URL {p.get('url')}"
         if k == "run_command":
@@ -461,9 +464,10 @@ class Recorder:
         self._record_keys = True
         self._record_clicks = True
         self._record_click_images = False
+        self._record_click_image_wait_until_found = False
         self._capture_dir = ""
 
-    def start(self, ignore_keys: set[str] | None = None, record_moves: bool = True, record_keys: bool = True, record_clicks: bool = True, record_click_images: bool = False, capture_dir: str | None = None) -> None:
+    def start(self, ignore_keys: set[str] | None = None, record_moves: bool = True, record_keys: bool = True, record_clicks: bool = True, record_click_images: bool = False, record_click_image_wait_until_found: bool = False, capture_dir: str | None = None) -> None:
         with self._lock:
             if self.recording:
                 return
@@ -477,6 +481,7 @@ class Recorder:
             self._record_keys = record_keys
             self._record_clicks = record_clicks
             self._record_click_images = bool(record_click_images)
+            self._record_click_image_wait_until_found = bool(record_click_image_wait_until_found)
             self._capture_dir = str(capture_dir or (_base_dir() / "captures"))
         self._mouse_listener = mouse.Listener(on_move=self._on_move, on_click=self._on_click, on_scroll=self._on_scroll)
         self._key_listener = keyboard.Listener(on_press=self._on_press, on_release=self._on_release)
@@ -558,6 +563,7 @@ class Recorder:
                     "timeout_s": 10,
                     "button": button_name,
                     "on_timeout": "stop",
+                    "wait_until_found": bool(self._record_click_image_wait_until_found),
                     "_recorded_x": int(x),
                     "_recorded_y": int(y),
                 })
@@ -1116,6 +1122,7 @@ class Engine:
             raise RuntimeError(f"Imagem não encontrada: {template_path}")
         conf = float(p.get("confidence", 0.85))
         timeout_s = float(p.get("timeout_s", 10))
+        wait_until_found = bool(p.get("wait_until_found", False))
         button = str(p.get("button", "left"))
         template = cv2.imdecode(np.fromfile(template_path, dtype=np.uint8), cv2.IMREAD_COLOR)
         if template is None:
@@ -1136,7 +1143,7 @@ class Engine:
                     btn = str_to_btn(button)
                     mctl.click(btn, 1)
                 return None
-            if now() >= deadline:
+            if (not wait_until_found) and now() >= deadline:
                 self.vars["__last_match__"] = None
                 return self._timeout_result(p, "imagem não encontrada")
             time.sleep(0.25)
@@ -2169,6 +2176,8 @@ class App(tk.Tk):
         ttk.Checkbutton(rec_box, text="Cliques/scroll", variable=self.record_clicks_var).pack(side="left", padx=6)
         self.record_click_images_var = tk.BooleanVar(value=bool(self.engine.settings.get("record_click_images", DEFAULTS.get("record_click_images", False))))
         ttk.Checkbutton(rec_box, text="Cliques por imagem (área ao redor)", variable=self.record_click_images_var).pack(side="left", padx=6)
+        self.record_click_image_wait_until_found_var = tk.BooleanVar(value=bool(self.engine.settings.get("record_click_image_wait_until_found", DEFAULTS.get("record_click_image_wait_until_found", False))))
+        ttk.Checkbutton(rec_box, text="Aguardar até localizar imagem do clique", variable=self.record_click_image_wait_until_found_var).pack(side="left", padx=6)
         self.record_moves_var = tk.BooleanVar(value=True)
         ttk.Checkbutton(rec_box, text="Movimentos do mouse", variable=self.record_moves_var).pack(side="left", padx=6)
         self.consolidate_var = tk.BooleanVar(value=True)
@@ -2427,7 +2436,8 @@ class App(tk.Tk):
                                 record_moves=self.record_moves_var.get(),
                                 record_keys=self.record_keys_var.get(),
                                 record_clicks=self.record_clicks_var.get(),
-                                record_click_images=self.record_click_images_var.get())
+                                record_click_images=self.record_click_images_var.get(),
+                                record_click_image_wait_until_found=self.record_click_image_wait_until_found_var.get())
         else:
             actions = self.recorder.stop()
             actions = trim_hotkey_tail(actions)
@@ -3012,6 +3022,7 @@ class App(tk.Tk):
                 if "record_keys" in s: self.record_keys_var.set(bool(s.get("record_keys")))
                 if "record_clicks" in s: self.record_clicks_var.set(bool(s.get("record_clicks")))
                 if "record_click_images" in s: self.record_click_images_var.set(bool(s.get("record_click_images")))
+                if "record_click_image_wait_until_found" in s: self.record_click_image_wait_until_found_var.set(bool(s.get("record_click_image_wait_until_found")))
             self.current_file = path
             self._refresh()
             self._set_status(f"Carregado {len(self.actions)} ações de {path}")
@@ -3055,6 +3066,7 @@ class App(tk.Tk):
             ("record_keys", self.record_keys_var),
             ("record_clicks", self.record_clicks_var),
             ("record_click_images", self.record_click_images_var),
+            ("record_click_image_wait_until_found", self.record_click_image_wait_until_found_var),
             ("record_moves", self.record_moves_var),
             ("consolidate_moves", self.consolidate_var),
             ("play_moves", self.play_moves_var),
@@ -3075,6 +3087,7 @@ class App(tk.Tk):
             "record_keys": self.record_keys_var.get(),
             "record_clicks": self.record_clicks_var.get(),
             "record_click_images": self.record_click_images_var.get(),
+            "record_click_image_wait_until_found": self.record_click_image_wait_until_found_var.get(),
             "record_moves": self.record_moves_var.get(),
             "consolidate_moves": self.consolidate_var.get(),
             "play_moves": self.play_moves_var.get(),
