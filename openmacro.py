@@ -261,7 +261,7 @@ ACTION_TYPES = [
 def default_params(kind: str) -> dict[str, Any]:
     p: dict[str, Any] = {
         "mouse_move": {"x": 0, "y": 0},
-        "mouse_click": {"x": 0, "y": 0, "button": "left", "pressed": True},
+        "mouse_click": {"x": 0, "y": 0, "button": "left", "pressed": True, "clicks": 1, "position_mode": "absolute", "window_title": "", "randomize_px": 0},
         "mouse_scroll": {"x": 0, "y": 0, "dx": 0, "dy": -1},
         "key_down": {"key": {"kind": "char", "value": "a"}},
         "key_up": {"key": {"kind": "char", "value": "a"}},
@@ -338,7 +338,14 @@ class Action:
             return f"mover mouse para ({p.get('x')},{p.get('y')})"
         if k == "mouse_click":
             st = "pressionar" if p.get("pressed") else "soltar"
-            return f"{st} {p.get('button','left')} em ({p.get('x')},{p.get('y')})"
+            mode = str(p.get('position_mode','absolute') or 'absolute')
+            pos = f"({p.get('x')},{p.get('y')})" if mode != 'current' else '(posição atual)'
+            extra = '' if mode == 'absolute' else f' [{mode}]'
+            clicks = int(p.get('clicks',1) or 1)
+            c = f' x{clicks}' if clicks>1 else ''
+            rand = int(p.get('randomize_px',0) or 0)
+            r = f' rand±{rand}px' if rand>0 else ''
+            return f"{st} {p.get('button','left')}{c} em {pos}{extra}{r}"
         if k == "mouse_scroll":
             return f"scroll dx={p.get('dx',0)} dy={p.get('dy',0)} em ({p.get('x')},{p.get('y')})"
         if k in ("key_down", "key_up"):
@@ -752,9 +759,50 @@ class Engine:
             else:
                 mctl.position = (mx, my)
         elif k == "mouse_click":
-            mctl.position = (int(p.get("x", 0)), int(p.get("y", 0)))
+            x = int(p.get("x", 0))
+            y = int(p.get("y", 0))
+            mode = str(p.get("position_mode", "absolute") or "absolute").lower()
+            if mode == "relative_window":
+                title = str(p.get("window_title", "") or "")
+                hwnd = self._find_window(title) if title else None
+                if hwnd and win32gui is not None:
+                    try:
+                        rect = win32gui.GetWindowRect(hwnd)
+                        x = int(rect[0]) + x
+                        y = int(rect[1]) + y
+                    except Exception:
+                        pass
+            elif mode == "offset_previous":
+                prev = self.vars.get("__last_mouse_pos__") or [0, 0]
+                try:
+                    x = int(prev[0]) + x
+                    y = int(prev[1]) + y
+                except Exception:
+                    pass
+            elif mode == "current":
+                try:
+                    cur = mctl.position
+                    x, y = int(cur[0]), int(cur[1])
+                except Exception:
+                    pass
+            rand = int(p.get("randomize_px", 0) or 0)
+            if rand > 0:
+                import random as _r
+                x += _r.randint(-rand, rand)
+                y += _r.randint(-rand, rand)
+            mctl.position = (x, y)
+            self.vars["__last_mouse_pos__"] = [x, y]
             btn = str_to_btn(p.get("button", "left"))
-            (mctl.press if p.get("pressed") else mctl.release)(btn)
+            pressed = bool(p.get("pressed", True))
+            clicks = int(p.get("clicks", 1) or 1)
+            if clicks > 1 and pressed:
+                try:
+                    mctl.click(btn, clicks)
+                except Exception:
+                    for _ in range(clicks):
+                        mctl.press(btn); mctl.release(btn)
+            else:
+                (mctl.press if pressed else mctl.release)(btn)
         elif k == "mouse_scroll":
             mctl.position = (int(p.get("x", 0)), int(p.get("y", 0)))
             mctl.scroll(int(p.get("dx", 0)), int(p.get("dy", 0)))
