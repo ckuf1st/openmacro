@@ -143,6 +143,7 @@ def save_config(data: dict[str, Any]) -> bool:
 DEFAULTS = {
     "speed": 1.0,
     "repeat": 1,
+    "record_click_images": False,
     "record_moves": True,
     "consolidate_moves": True,
     "play_moves": True,
@@ -450,8 +451,10 @@ class Recorder:
         self._record_moves = True
         self._record_keys = True
         self._record_clicks = True
+        self._record_click_images = False
+        self._capture_dir = ""
 
-    def start(self, ignore_keys: set[str] | None = None, record_moves: bool = True, record_keys: bool = True, record_clicks: bool = True) -> None:
+    def start(self, ignore_keys: set[str] | None = None, record_moves: bool = True, record_keys: bool = True, record_clicks: bool = True, record_click_images: bool = False, capture_dir: str | None = None) -> None:
         with self._lock:
             if self.recording:
                 return
@@ -464,6 +467,8 @@ class Recorder:
             self._record_moves = record_moves
             self._record_keys = record_keys
             self._record_clicks = record_clicks
+            self._record_click_images = bool(record_click_images)
+            self._capture_dir = str(capture_dir or (_base_dir() / "captures"))
         self._mouse_listener = mouse.Listener(on_move=self._on_move, on_click=self._on_click, on_scroll=self._on_scroll)
         self._key_listener = keyboard.Listener(on_press=self._on_press, on_release=self._on_release)
         self._mouse_listener.start()
@@ -504,10 +509,52 @@ class Recorder:
         self._last_move_t = t
         self._emit("mouse_move", {"x": int(x), "y": int(y)})
 
+    def _capture_click_image(self, x: int, y: int, button_name: str) -> str | None:
+        if ImageGrab is None:
+            return None
+        radius = 60
+        left = max(0, int(x) - radius)
+        top = max(0, int(y) - radius)
+        right = int(x) + radius
+        bottom = int(y) + radius
+        try:
+            img = ImageGrab.grab(bbox=(left, top, right, bottom))
+            out_dir = Path(self._capture_dir)
+            out_dir.mkdir(parents=True, exist_ok=True)
+            ts = time.strftime("%Y%m%d_%H%M%S")
+            name = f"click_{ts}_{int(x)}_{int(y)}_{button_name}.png"
+            path = out_dir / name
+            n = 1
+            while path.exists():
+                path = out_dir / f"click_{ts}_{int(x)}_{int(y)}_{button_name}_{n}.png"
+                n += 1
+            img.save(path)
+            return str(path)
+        except Exception:
+            return None
+
     def _on_click(self, x: int, y: int, button: mouse.Button, pressed: bool) -> None:
         if not self._record_clicks:
             return
-        self._emit("mouse_click", {"x": int(x), "y": int(y), "button": btn_to_str(button), "pressed": bool(pressed)})
+        button_name = btn_to_str(button)
+        if self._record_click_images:
+            # grava só o "press" como clique por imagem; ignora release para evitar duplicata
+            if not pressed:
+                return
+            img_path = self._capture_click_image(int(x), int(y), button_name)
+            if img_path:
+                self._emit("find_image_click", {
+                    "image": img_path,
+                    "confidence": 0.85,
+                    "timeout_s": 10,
+                    "button": button_name,
+                    "on_timeout": "stop",
+                    "_recorded_x": int(x),
+                    "_recorded_y": int(y),
+                })
+                return
+            # fallback para clique por coordenada se captura falhar
+        self._emit("mouse_click", {"x": int(x), "y": int(y), "button": button_name, "pressed": bool(pressed)})
 
     def _on_scroll(self, x: int, y: int, dx: int, dy: int) -> None:
         if not self._record_clicks:
@@ -1799,6 +1846,7 @@ O que é
 
 Como gravar
 1) Ajuste as opções de "Gravação" (teclado, cliques/scroll, movimentos, consolidar, capturar janela).
+   - "Cliques por imagem (área ao redor)": ao gravar, cada clique vira uma busca por imagem (print da área ao redor) + clique no ponto encontrado.
 2) Clique em "Gravar (F9)" e execute a tarefa normalmente.
 3) Pressione F9 para parar. As ações aparecem na lista e podem ser editadas.
 
@@ -1987,6 +2035,8 @@ class App(tk.Tk):
         ttk.Checkbutton(rec_box, text="Teclado", variable=self.record_keys_var).pack(side="left", padx=6)
         self.record_clicks_var = tk.BooleanVar(value=True)
         ttk.Checkbutton(rec_box, text="Cliques/scroll", variable=self.record_clicks_var).pack(side="left", padx=6)
+        self.record_click_images_var = tk.BooleanVar(value=bool(self.engine.settings.get("record_click_images", DEFAULTS.get("record_click_images", False))))
+        ttk.Checkbutton(rec_box, text="Cliques por imagem (área ao redor)", variable=self.record_click_images_var).pack(side="left", padx=6)
         self.record_moves_var = tk.BooleanVar(value=True)
         ttk.Checkbutton(rec_box, text="Movimentos do mouse", variable=self.record_moves_var).pack(side="left", padx=6)
         self.consolidate_var = tk.BooleanVar(value=True)
@@ -2122,6 +2172,7 @@ class App(tk.Tk):
         tips = {
             "Teclado": "Grava teclas pressionadas/soltas (key down/up).\nDesmarque para não registrar digitação/atalhos durante a gravação.",
             "Cliques/scroll": "Grava cliques do mouse e rolagem (scroll).\nDesmarque para ignorar cliques/scroll ao gravar.",
+            "Cliques por imagem (área ao redor)": "Quando ligado, cada clique gravado captura um recorte da tela ao redor do ponto clicado e salva em captures/.\nNa reprodução, o OpenMacro procura essa imagem na tela e clica no lugar encontrado (mais robusto que coordenada fixa).\nUsa a ação find_image_click (confiança/timeout configuráveis no editor). Se a captura falhar, volta para clique por coordenada.",
             "Movimentos do mouse": "Grava movimentos do cursor.\nPode gerar muitas ações; combine com 'Consolidar movimentos'.",
             "Consolidar movimentos": "Reduz movimentos consecutivos do mouse em menos ações.\nDeixa a macro menor e mais fácil de editar.",
             "Capturar janela e exigir ao reproduzir": "Captura a janela em foco no início da gravação e insere ações de foco/redimensionamento.\nNa reprodução, espera a janela aparecer e PARA se ela não aparecer (evita clicar na janela errada).",
@@ -2243,7 +2294,8 @@ class App(tk.Tk):
             self.recorder.start(ignore_keys={"f9", "f10", "f11", "esc", "f8", "f12"},
                                 record_moves=self.record_moves_var.get(),
                                 record_keys=self.record_keys_var.get(),
-                                record_clicks=self.record_clicks_var.get())
+                                record_clicks=self.record_clicks_var.get(),
+                                record_click_images=self.record_click_images_var.get())
         else:
             actions = self.recorder.stop()
             actions = trim_hotkey_tail(actions)
@@ -2827,6 +2879,7 @@ class App(tk.Tk):
                 if "post_beep" in s: self.post_beep_var.set(bool(s.get("post_beep")))
                 if "record_keys" in s: self.record_keys_var.set(bool(s.get("record_keys")))
                 if "record_clicks" in s: self.record_clicks_var.set(bool(s.get("record_clicks")))
+                if "record_click_images" in s: self.record_click_images_var.set(bool(s.get("record_click_images")))
             self.current_file = path
             self._refresh()
             self._set_status(f"Carregado {len(self.actions)} ações de {path}")
@@ -2869,6 +2922,7 @@ class App(tk.Tk):
             ("post_beep", self.post_beep_var),
             ("record_keys", self.record_keys_var),
             ("record_clicks", self.record_clicks_var),
+            ("record_click_images", self.record_click_images_var),
             ("record_moves", self.record_moves_var),
             ("consolidate_moves", self.consolidate_var),
             ("play_moves", self.play_moves_var),
@@ -2888,6 +2942,7 @@ class App(tk.Tk):
             "post_beep": self.post_beep_var.get(),
             "record_keys": self.record_keys_var.get(),
             "record_clicks": self.record_clicks_var.get(),
+            "record_click_images": self.record_click_images_var.get(),
             "record_moves": self.record_moves_var.get(),
             "consolidate_moves": self.consolidate_var.get(),
             "play_moves": self.play_moves_var.get(),

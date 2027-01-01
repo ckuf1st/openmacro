@@ -10,6 +10,7 @@ Gravador e editor de macros/automação open source para Windows (alternativa li
 - Ícones nos botões/menus e tooltip ao passar o mouse explicando o que cada ação faz.
 - Menu **Ajuda** (`F1`) com guia rápido e avisos.
 - **Capturar janela e exigir ao reproduzir** (padrão ligado): grava foco/tamanho da janela e, na reprodução, espera a janela aparecer; se não aparecer dentro do timeout, para (evita clique na janela errada).
+- **Cliques por imagem (área ao redor)** (opcional): ao gravar, captura um recorte ao redor do clique e grava `find_image_click`; na reprodução busca a imagem na tela e clica no ponto encontrado (mais robusto que coordenada fixa).
 - OCR validado no engine com `tessdata` portátil (`por+eng`) em teste local.
 - Guarda de janela validada: janela real encontrada/focada e caso "janela ausente" retorna STOP.
 - CLI: `--version`.
