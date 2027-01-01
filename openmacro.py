@@ -818,12 +818,94 @@ class Engine:
                 except Exception: pass
         elif k == "type_text":
             text = str(p.get("text", ""))
-            try:
-                kctl.type(text)
-            except Exception:
-                for ch in text:
-                    try: kctl.type(ch)
-                    except Exception: pass
+            mode = str(p.get("mode", "auto") or "auto").lower()  # auto|type|paste
+            use_paste = mode == "paste" or (mode == "auto" and os.name == "nt")
+            if use_paste:
+                def _clip_get():
+                    import ctypes
+                    CF_UNICODETEXT = 13
+                    user32 = ctypes.windll.user32
+                    kernel32 = ctypes.windll.kernel32
+                    kernel32.GlobalLock.argtypes = [ctypes.c_void_p]
+                    kernel32.GlobalLock.restype = ctypes.c_void_p
+                    kernel32.GlobalUnlock.argtypes = [ctypes.c_void_p]
+                    user32.GetClipboardData.restype = ctypes.c_void_p
+                    user32.OpenClipboard.argtypes = [ctypes.c_void_p]
+                    if not user32.OpenClipboard(None):
+                        return None
+                    try:
+                        h = user32.GetClipboardData(CF_UNICODETEXT)
+                        if not h:
+                            return None
+                        p = kernel32.GlobalLock(h)
+                        if not p:
+                            return None
+                        try:
+                            return ctypes.wstring_at(p)
+                        finally:
+                            kernel32.GlobalUnlock(h)
+                    finally:
+                        user32.CloseClipboard()
+                def _clip_set(s):
+                    import ctypes
+                    CF_UNICODETEXT = 13
+                    GMEM_MOVEABLE = 0x0002
+                    user32 = ctypes.windll.user32
+                    kernel32 = ctypes.windll.kernel32
+                    kernel32.GlobalAlloc.argtypes = [ctypes.c_uint, ctypes.c_size_t]
+                    kernel32.GlobalAlloc.restype = ctypes.c_void_p
+                    kernel32.GlobalLock.argtypes = [ctypes.c_void_p]
+                    kernel32.GlobalLock.restype = ctypes.c_void_p
+                    kernel32.GlobalUnlock.argtypes = [ctypes.c_void_p]
+                    user32.SetClipboardData.argtypes = [ctypes.c_uint, ctypes.c_void_p]
+                    user32.SetClipboardData.restype = ctypes.c_void_p
+                    user32.OpenClipboard.argtypes = [ctypes.c_void_p]
+                    data = (str(s) + "\0").encode("utf-16-le")
+                    h = kernel32.GlobalAlloc(GMEM_MOVEABLE, len(data))
+                    if not h:
+                        raise RuntimeError("GlobalAlloc failed")
+                    p = kernel32.GlobalLock(h)
+                    if not p:
+                        raise RuntimeError("GlobalLock failed")
+                    ctypes.memmove(p, data, len(data))
+                    kernel32.GlobalUnlock(h)
+                    if not user32.OpenClipboard(None):
+                        raise RuntimeError("OpenClipboard failed")
+                    try:
+                        user32.EmptyClipboard()
+                        if not user32.SetClipboardData(CF_UNICODETEXT, h):
+                            raise RuntimeError("SetClipboardData failed")
+                    finally:
+                        user32.CloseClipboard()
+                old_clip = None
+                try:
+                    try:
+                        old_clip = _clip_get()
+                    except Exception:
+                        old_clip = None
+                    _clip_set(text)
+                    time.sleep(0.08)
+                    kctl.press(keyboard.Key.ctrl_l); kctl.press('v'); kctl.release('v'); kctl.release(keyboard.Key.ctrl_l)
+                    time.sleep(0.12)
+                    if old_clip is not None:
+                        try:
+                            _clip_set(old_clip)
+                        except Exception:
+                            pass
+                except Exception:
+                    try:
+                        kctl.type(text)
+                    except Exception:
+                        for ch in text:
+                            try: kctl.type(ch)
+                            except Exception: pass
+            else:
+                try:
+                    kctl.type(text)
+                except Exception:
+                    for ch in text:
+                        try: kctl.type(ch)
+                        except Exception: pass
         elif k == "hotkey":
             keys = p.get("keys", [])
             parsed = []

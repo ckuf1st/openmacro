@@ -1,0 +1,60 @@
+{
+  "meta": {
+    "name": "Demo via MCP",
+    "description": "Macro de exemplo criada via MCP: abre Bloco de Notas e digita texto"
+  },
+  "actions": [
+    {
+      "kind": "comment",
+      "params": {
+        "text": "Demo criada pelo MCP openmacro"
+      },
+      "delay_ms": 0,
+      "enabled": true
+    },
+    {
+      "kind": "run_command",
+      "params": {
+        "command": "notepad.exe",
+        "wait": false
+      },
+      "delay_ms": 0,
+      "enabled": true
+    },
+    {
+      "kind": "window_focus",
+      "params": {
+        "title_contains": "Bloco de Notas",
+        "timeout_s": 10,
+        "on_timeout": "stop"
+      },
+      "delay_ms": 1500,
+      "enabled": true
+    },
+    {
+      "kind": "delay",
+      "params": {
+        "ms": 500
+      },
+      "delay_ms": 0,
+      "enabled": true
+    },
+    {
+      "kind": "type_text",
+      "params": {
+        "text": "Ola! Esta macro foi criada pelo MCP do OpenMacro.\n\nEtapas:\n1) Abrir Bloco de Notas\n2) Focar janela\n3) Digitar texto\n4) Mostrar notificacao\n"
+      },
+      "delay_ms": 200,
+      "enabled": true
+    },
+    {
+      "kind": "notification",
+      "params": {
+        "title": "OpenMacro MCP",
+        "text": "Demo concluida!"
+      },
+      "delay_ms": 500,
+      "enabled": true
+    }
+  ]
+}

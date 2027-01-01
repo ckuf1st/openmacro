@@ -1,0 +1,232 @@
+{
+  "meta": {
+    "name": "Demo FormulÃ¡rio (MCP)",
+    "description": "Abre uma pÃ¡gina local de formulÃ¡rio e preenche automaticamente (exemplo grande criado via MCP)."
+  },
+  "actions": [
+    {
+      "kind": "comment",
+      "params": {
+        "text": "Exemplo grande via MCP: abre pÃ¡gina local e preenche formulÃ¡rio"
+      },
+      "delay_ms": 0,
+      "enabled": true
+    },
+    {
+      "kind": "run_command",
+      "params": {
+        "command": "cmd /c start \"\" \"C:\\Users\\user\\projects\\openmacro\\examples\\demo_form.html\"",
+        "wait": false
+      },
+      "delay_ms": 0,
+      "enabled": true
+    },
+    {
+      "kind": "window_focus",
+      "params": {
+        "title_contains": "OpenMacro Demo Form",
+        "timeout_s": 15,
+        "on_timeout": "stop"
+      },
+      "delay_ms": 1200,
+      "enabled": true
+    },
+    {
+      "kind": "delay",
+      "params": {
+        "ms": 800
+      },
+      "delay_ms": 0,
+      "enabled": true
+    },
+    {
+      "kind": "comment",
+      "params": {
+        "text": "Preencher dados pessoais"
+      },
+      "delay_ms": 0,
+      "enabled": true
+    },
+    {
+      "kind": "type_text",
+      "params": {
+        "text": "Maria Silva"
+      },
+      "delay_ms": 150,
+      "enabled": true
+    },
+    {
+      "kind": "hotkey",
+      "params": {
+        "keys": [
+          "tab"
+        ]
+      },
+      "delay_ms": 120,
+      "enabled": true
+    },
+    {
+      "kind": "type_text",
+      "params": {
+        "text": "maria.silva@exemplo.com"
+      },
+      "delay_ms": 150,
+      "enabled": true
+    },
+    {
+      "kind": "hotkey",
+      "params": {
+        "keys": [
+          "tab"
+        ]
+      },
+      "delay_ms": 120,
+      "enabled": true
+    },
+    {
+      "kind": "type_text",
+      "params": {
+        "text": "(41) 99999-0000"
+      },
+      "delay_ms": 150,
+      "enabled": true
+    },
+    {
+      "kind": "comment",
+      "params": {
+        "text": "Selecionar assunto (dropdown)"
+      },
+      "delay_ms": 0,
+      "enabled": true
+    },
+    {
+      "kind": "hotkey",
+      "params": {
+        "keys": [
+          "tab"
+        ]
+      },
+      "delay_ms": 150,
+      "enabled": true
+    },
+    {
+      "kind": "hotkey",
+      "params": {
+        "keys": [
+          "down"
+        ]
+      },
+      "delay_ms": 120,
+      "enabled": true
+    },
+    {
+      "kind": "hotkey",
+      "params": {
+        "keys": [
+          "down"
+        ]
+      },
+      "delay_ms": 120,
+      "enabled": true
+    },
+    {
+      "kind": "comment",
+      "params": {
+        "text": "Mensagem"
+      },
+      "delay_ms": 0,
+      "enabled": true
+    },
+    {
+      "kind": "hotkey",
+      "params": {
+        "keys": [
+          "tab"
+        ]
+      },
+      "delay_ms": 150,
+      "enabled": true
+    },
+    {
+      "kind": "type_text",
+      "params": {
+        "text": "OlÃ¡, equipe!\n\nGostaria de solicitar um orÃ§amento para automaÃ§Ã£o de processos com o OpenMacro.\nTenho interesse em preencher formulÃ¡rios, abrir sistemas e gerar relatÃ³rios automaticamente.\n\nObrigado(a)."
+      },
+      "delay_ms": 250,
+      "enabled": true
+    },
+    {
+      "kind": "comment",
+      "params": {
+        "text": "Consentimento e envio"
+      },
+      "delay_ms": 0,
+      "enabled": true
+    },
+    {
+      "kind": "hotkey",
+      "params": {
+        "keys": [
+          "tab"
+        ]
+      },
+      "delay_ms": 150,
+      "enabled": true
+    },
+    {
+      "kind": "hotkey",
+      "params": {
+        "keys": [
+          "space"
+        ]
+      },
+      "delay_ms": 200,
+      "enabled": true
+    },
+    {
+      "kind": "hotkey",
+      "params": {
+        "keys": [
+          "tab"
+        ]
+      },
+      "delay_ms": 150,
+      "enabled": true
+    },
+    {
+      "kind": "delay",
+      "params": {
+        "ms": 300
+      },
+      "delay_ms": 0,
+      "enabled": true
+    },
+    {
+      "kind": "hotkey",
+      "params": {
+        "keys": [
+          "enter"
+        ]
+      },
+      "delay_ms": 300,
+      "enabled": true
+    },
+    {
+      "kind": "delay",
+      "params": {
+        "ms": 600
+      },
+      "delay_ms": 0,
+      "enabled": true
+    },
+    {
+      "kind": "notification",
+      "params": {
+        "title": "OpenMacro MCP",
+        "text": "FormulÃ¡rio de demonstraÃ§Ã£o preenchido e enviado!"
+      },
+      "delay_ms": 0,
+      "enabled": true
+    }
+  ]
+}
