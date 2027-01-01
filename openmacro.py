@@ -55,7 +55,7 @@ except Exception:  # pragma: no cover
     BeautifulSoup = None
 
 APP_NAME = "OpenMacro"
-VERSION = "0.4.3"
+VERSION = "0.4.4"
 MOVE_THROTTLE_MS = 50
 def _base_dir() -> Path:
     # supports PyInstaller frozen exe

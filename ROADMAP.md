@@ -19,7 +19,7 @@ Estado após a revisão v0.4.0 (2026-12-31).
 | Tesseract exigia Program Files (admin para `por`) | `tessdata/` local (por/eng/osd) embutido e passado via `--tessdata-dir`; exe procura `tesseract\tesseract.exe` e `tesseract.exe` ao lado do exe antes do PATH/Program Files. `build_portable.bat` monta o pacote com Tesseract incluso. |
 | `run_command` com `shell=True` | Mantido por compatibilidade (comandos compostos). Documentado como risco: macro é entrada confiável. |
 
-## Validado localmente (código v0.4.3, 2026-12-31)
+## Validado localmente (código v0.4.4, 2026-12-31)
 - **OCR engine (`_do_ocr`)**: OK com imagem gerada e com captura de tela real (`ImageGrab.grab()` funcionando neste ambiente). `tessdata` local `por+eng` resolvido.
 - **Guarda de janela**: `window_focus` encontra janela real (Notepad) e retorna sucesso; janela inexistente retorna `__STOP__` com `__last_error__` quando `on_timeout=stop`.
 - **Engine básico**: clipboard set/get, `run_command`, `wait_for_text` timeout->STOP, roundtrip de macro JSON.

@@ -4,7 +4,7 @@ Gravador e editor de macros/automação open source para Windows (alternativa li
 
 **Portable e sem administrador:** o `OpenMacro.exe` (onefile) declara `requestedExecutionLevel = asInvoker` no manifesto — nunca pede UAC — e grava tudo (config, macros, imagens) onde o usuário tenha permissão: pasta do próprio exe (se gravável) ou `%APPDATA%\OpenMacro`. O pacote `OpenMacro-portable.zip` leva o Tesseract junto (`tesseract\` + `tessdata\`), então não exige instalação.
 
-## Novidades locais (v0.4.3, ainda não publicadas no release v0.4.0)
+## Novidades (v0.4.4)
 
 - UX/UI mais clara: seções gravador/reprodução/agenda, barra de status, painel de ações com rolagem.
 - Ícones nos botões/menus e tooltip ao passar o mouse explicando o que cada ação faz.
@@ -13,6 +13,8 @@ Gravador e editor de macros/automação open source para Windows (alternativa li
 - **Cliques por imagem (área ao redor)** (opcional): ao gravar, captura um recorte ao redor do clique e grava `find_image_click`; na reprodução busca a imagem na tela e clica no ponto encontrado (mais robusto que coordenada fixa).
 - OCR validado no engine com `tessdata` portátil (`por+eng`) em teste local.
 - Guarda de janela validada: janela real encontrada/focada e caso "janela ausente" retorna STOP.
+- **Digitação de texto corrigida (Windows PT-BR):** `type_text` cola via clipboard (Ctrl+V) por padrão, preservando o clipboard; evita caracteres embaralhados.
+- Exemplos criados via MCP em `examples/` (demo texto + demo formulário).
 - CLI: `--version`.
 
 ## Funcionalidades
