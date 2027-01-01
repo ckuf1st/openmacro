@@ -155,6 +155,7 @@ DEFAULTS = {
     "post_beep": False,
     "random_delay_ms": 0,
     "restore_mouse_pos": False,
+    "auto_play_on_open": False,
     "tesseract_cmd": r"C:\\Program Files\\Tesseract-OCR\\tesseract.exe",
     "tessdata_dir": _default_tessdata_dir(),
     "ai_base_url": "https://api.openai.com/v1/chat/completions",
@@ -2314,6 +2315,8 @@ class App(tk.Tk):
         ttk.Checkbutton(play_box, text="Restaurar mouse ao final", variable=self.restore_mouse_pos_var).pack(side="left", padx=4)
         self.post_beep_var = tk.BooleanVar(value=False)
         ttk.Checkbutton(play_box, text="Beep ao terminar", variable=self.post_beep_var).pack(side="left", padx=4)
+        self.auto_play_on_open_var = tk.BooleanVar(value=bool(self.engine.settings.get("auto_play_on_open", False)))
+        ttk.Checkbutton(play_box, text="Auto-play ao abrir", variable=self.auto_play_on_open_var).pack(side="left", padx=4)
 
         sched_box = ttk.LabelFrame(opts_row2, text="Agendamento", style="Section.TLabelframe", padding=6)
         sched_box.pack(side="left", fill="x")
@@ -3158,6 +3161,7 @@ class App(tk.Tk):
                 if "record_click_image_wait_until_found" in s: self.record_click_image_wait_until_found_var.set(bool(s.get("record_click_image_wait_until_found")))
                 if "random_delay_ms" in s: self.random_delay_var.set(str(s.get("random_delay_ms")))
                 if "restore_mouse_pos" in s: self.restore_mouse_pos_var.set(bool(s.get("restore_mouse_pos")))
+                if "auto_play_on_open" in s: self.auto_play_on_open_var.set(bool(s.get("auto_play_on_open")))
             self.current_file = path
             self._refresh()
             self._set_status(f"Carregado {len(self.actions)} ações de {path}")
@@ -3203,6 +3207,7 @@ class App(tk.Tk):
             ("record_click_images", self.record_click_images_var),
             ("record_click_image_wait_until_found", self.record_click_image_wait_until_found_var),
             ("restore_mouse_pos", self.restore_mouse_pos_var),
+            ("auto_play_on_open", self.auto_play_on_open_var),
             ("record_moves", self.record_moves_var),
             ("consolidate_moves", self.consolidate_var),
             ("play_moves", self.play_moves_var),
@@ -3226,6 +3231,7 @@ class App(tk.Tk):
             "record_click_image_wait_until_found": self.record_click_image_wait_until_found_var.get(),
             "random_delay_ms": int(float(self.random_delay_var.get() or 0)),
             "restore_mouse_pos": self.restore_mouse_pos_var.get(),
+            "auto_play_on_open": self.auto_play_on_open_var.get(),
             "record_moves": self.record_moves_var.get(),
             "consolidate_moves": self.consolidate_var.get(),
             "play_moves": self.play_moves_var.get(),
@@ -3277,6 +3283,8 @@ class App(tk.Tk):
             self.engine.settings.update(dlg.result)
             self._save_config_now()
             self._set_status(f"Configurações salvas em {config_path()}")
+            if self.auto_play_on_open_var.get() and self.actions:
+                self.after(800, self.play_all)
 
     def open_help(self) -> None:
         HelpDialog(self)
