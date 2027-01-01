@@ -271,8 +271,8 @@ def default_params(kind: str) -> dict[str, Any]:
         "delay": {"ms": 1000},
         "screenshot": {"path": "screenshot.png", "region": None},
         "ocr": {"region": None, "lang": "eng", "var": "ocr_text"},
-        "find_image_click": {"image": "target.png", "confidence": 0.75, "timeout_s": 10, "button": "left", "on_timeout": "continue", "wait_until_found": False},
-        "wait_for_image": {"image": "target.png", "confidence": 0.75, "timeout_s": 10, "on_timeout": "continue", "wait_until_found": False},
+        "find_image_click": {"image": "target.png", "confidence": 0.70, "timeout_s": 10, "button": "left", "on_timeout": "continue", "wait_until_found": False},
+        "wait_for_image": {"image": "target.png", "confidence": 0.70, "timeout_s": 10, "on_timeout": "continue", "wait_until_found": False},
         "open_url": {"url": "https://example.com"},
         "run_command": {"command": "notepad.exe", "wait": False},
         "window_focus": {"title_contains": "Notepad", "timeout_s": 30, "on_timeout": "stop"},
@@ -526,7 +526,7 @@ class Recorder:
     def _capture_click_image(self, x: int, y: int, button_name: str) -> str | None:
         if ImageGrab is None:
             return None
-        radius = 60
+        radius = 15  # 30x30 (mais específico, menos ruído)
         left = max(0, int(x) - radius)
         top = max(0, int(y) - radius)
         right = int(x) + radius
@@ -559,7 +559,7 @@ class Recorder:
             if img_path:
                 self._emit("find_image_click", {
                     "image": img_path,
-                    "confidence": 0.75,
+                    "confidence": 0.70,
                     "timeout_s": 10,
                     "button": button_name,
                     "on_timeout": "stop",
