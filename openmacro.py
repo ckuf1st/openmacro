@@ -1875,6 +1875,90 @@ class ActionDialog(tk.Toplevel):
         self.destroy()
 
 
+
+class BulkEditDialog(tk.Toplevel):
+    def __init__(self, master, app):
+        super().__init__(master)
+        self.app = app
+        self.title("Edição em lote")
+        self.geometry("520x360")
+        self.transient(master)
+        self.resizable(False, False)
+        frm = ttk.Frame(self, padding=10)
+        frm.pack(fill="both", expand=True)
+        self.scope = tk.StringVar(value="selected")
+        ttk.Label(frm, text="Aplicar em:").grid(row=0, column=0, sticky="w")
+        ttk.Radiobutton(frm, text="Ações selecionadas", variable=self.scope, value="selected").grid(row=0, column=1, sticky="w")
+        ttk.Radiobutton(frm, text="Todas as ações", variable=self.scope, value="all").grid(row=0, column=2, sticky="w")
+
+        ttk.Label(frm, text="Delay (ms):").grid(row=1, column=0, sticky="w", pady=(10,2))
+        self.delay_mode = tk.StringVar(value="add")
+        ttk.Combobox(frm, textvariable=self.delay_mode, values=["add","set","multiply"], width=10, state="readonly").grid(row=1, column=1, sticky="w")
+        self.delay_value = tk.StringVar(value="0")
+        ttk.Entry(frm, textvariable=self.delay_value, width=12).grid(row=1, column=2, sticky="w")
+        ttk.Label(frm, text="add/soma ms, set=define, multiply=multiplica").grid(row=2, column=1, columnspan=2, sticky="w")
+
+        ttk.Label(frm, text="Mouse X/Y:").grid(row=3, column=0, sticky="w", pady=(10,2))
+        self.xy_mode = tk.StringVar(value="add")
+        ttk.Combobox(frm, textvariable=self.xy_mode, values=["add","set"], width=10, state="readonly").grid(row=3, column=1, sticky="w")
+        self.dx = tk.StringVar(value="0"); self.dy = tk.StringVar(value="0")
+        xyf = ttk.Frame(frm); xyf.grid(row=3, column=2, sticky="w")
+        ttk.Label(xyf, text="X").pack(side="left"); ttk.Entry(xyf, textvariable=self.dx, width=6).pack(side="left", padx=(2,6))
+        ttk.Label(xyf, text="Y").pack(side="left"); ttk.Entry(xyf, textvariable=self.dy, width=6).pack(side="left", padx=2)
+        ttk.Label(frm, text="Aplica a ações com x/y (mouse/coords).").grid(row=4, column=1, columnspan=2, sticky="w")
+
+        ttk.Label(frm, text="Confiança imagem:").grid(row=5, column=0, sticky="w", pady=(10,2))
+        self.conf_value = tk.StringVar(value="")
+        ttk.Entry(frm, textvariable=self.conf_value, width=12).grid(row=5, column=1, sticky="w")
+        ttk.Label(frm, text="vazio = não alterar (ex.: 0.7)").grid(row=5, column=2, sticky="w")
+
+        ttk.Label(frm, text="Timeout imagem (s):").grid(row=6, column=0, sticky="w", pady=(10,2))
+        self.timeout_value = tk.StringVar(value="")
+        ttk.Entry(frm, textvariable=self.timeout_value, width=12).grid(row=6, column=1, sticky="w")
+        ttk.Label(frm, text="vazio = não alterar").grid(row=6, column=2, sticky="w")
+
+        btns = ttk.Frame(frm); btns.grid(row=7, column=0, columnspan=3, sticky="e", pady=(20,0))
+        ttk.Button(btns, text="Aplicar", command=self.apply).pack(side="right", padx=4)
+        ttk.Button(btns, text="Fechar", command=self.destroy).pack(side="right", padx=4)
+
+    def apply(self):
+        app=self.app
+        idxs = list(range(len(app.actions))) if self.scope.get()=="all" else app._selected_indices()
+        if not idxs:
+            messagebox.showwarning("Edição em lote", "Nenhuma ação selecionada.", parent=self); return
+        try:
+            dmode=self.delay_mode.get(); dval=float(self.delay_value.get() or 0)
+            xymode=self.xy_mode.get(); dx=float(self.dx.get() or 0); dy=float(self.dy.get() or 0)
+            conf=self.conf_value.get().strip(); tout=self.timeout_value.get().strip()
+            confv=float(conf) if conf else None
+            toutv=float(tout) if tout else None
+        except Exception as e:
+            messagebox.showerror("Edição em lote", f"Valor inválido: {e}", parent=self); return
+        app._push_undo()
+        changed=0
+        for i in idxs:
+            a=app.actions[i]
+            # delay
+            if dmode=="set": a.delay_ms=int(dval)
+            elif dmode=="add": a.delay_ms=max(0, int(a.delay_ms + dval))
+            elif dmode=="multiply": a.delay_ms=max(0, int(a.delay_ms * dval))
+            # xy
+            if (dx!=0 or dy!=0 or (xymode=="set")) and isinstance(a.params, dict):
+                if "x" in a.params and "y" in a.params:
+                    if xymode=="set":
+                        if self.dx.get().strip()!="": a.params["x"]=int(dx)
+                        if self.dy.get().strip()!="": a.params["y"]=int(dy)
+                    else:
+                        a.params["x"]=int(float(a.params.get("x",0))+dx)
+                        a.params["y"]=int(float(a.params.get("y",0))+dy)
+            # image params
+            if isinstance(a.params, dict) and a.kind in ("find_image_click","wait_for_image"):
+                if confv is not None: a.params["confidence"]=confv
+                if toutv is not None: a.params["timeout_s"]=toutv
+            changed+=1
+        app._refresh()
+        app._set_status(f"Edição em lote aplicada em {changed} ação(ões).")
+        messagebox.showinfo("Edição em lote", f"Aplicado em {changed} ação(ões).", parent=self)
 class FindReplaceDialog(tk.Toplevel):
     def __init__(self, master, app):
         super().__init__(master)
@@ -2168,6 +2252,7 @@ class App(tk.Tk):
         ttk.Button(files, text="Salvar", command=self.save_macro).pack(side="left", padx=2)
         ttk.Button(files, text="Salvar como…", command=self.save_macro_as).pack(side="left", padx=2)
         ttk.Button(files, text="Exportar CSV", command=self.export_csv).pack(side="left", padx=2)
+        ttk.Button(files, text="Edição em lote", command=self.open_bulk_edit).pack(side="left", padx=2)
 
         ttk.Separator(toolbar, orient="vertical").pack(side="left", fill="y", padx=10)
         btn_settings = ttk.Button(toolbar, text="⚙  Configurações", command=self.open_settings)
@@ -2705,6 +2790,10 @@ class App(tk.Tk):
 
     def open_find(self) -> None:
         dlg = FindReplaceDialog(self, self)
+        self.wait_window(dlg)
+
+    def open_bulk_edit(self) -> None:
+        dlg = BulkEditDialog(self, self)
         self.wait_window(dlg)
 
     def find_next(self, needle: str, start_after: int = -1) -> int:
