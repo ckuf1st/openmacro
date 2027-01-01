@@ -156,6 +156,11 @@ DEFAULTS = {
     "random_delay_ms": 0,
     "restore_mouse_pos": False,
     "auto_play_on_open": False,
+    "hotkey_record": "<f9>",
+    "hotkey_play": "<f10>",
+    "hotkey_stop": "<f11>",
+    "hotkey_step": "<f8>",
+    "hotkey_breakpoint": "<f12>",
     "tesseract_cmd": r"C:\\Program Files\\Tesseract-OCR\\tesseract.exe",
     "tessdata_dir": _default_tessdata_dir(),
     "ai_base_url": "https://api.openai.com/v1/chat/completions",
@@ -1997,7 +2002,7 @@ class SettingsDialog(tk.Toplevel):
     def __init__(self, master, settings: dict[str, Any]):
         super().__init__(master)
         self.title("Configurações")
-        self.geometry("780x380")
+        self.geometry("780x520")
         self.transient(master)
         self.grab_set()
         self.result = None
@@ -2011,6 +2016,11 @@ class SettingsDialog(tk.Toplevel):
             ("ai_model", "AI Model (texto/visão)"),
             ("ai_image_model", "AI Model (imagem)"),
             ("ai_api_key", "AI API Key (via OPENMACRO_AI_KEY)"),
+            ("hotkey_record", "Hotkey Gravar (ex.: <f9>)"),
+            ("hotkey_play", "Hotkey Tocar (ex.: <f10>)"),
+            ("hotkey_stop", "Hotkey Parar (ex.: <f11>)"),
+            ("hotkey_step", "Hotkey Passo (ex.: <f8>)"),
+            ("hotkey_breakpoint", "Hotkey Breakpoint (ex.: <f12>)"),
         ]
         for i, (key, label) in enumerate(fields):
             ttk.Label(frm, text=label).grid(row=i, column=0, sticky="w", pady=4)
@@ -2519,26 +2529,29 @@ class App(tk.Tk):
 
     # ---- hotkeys ----
     def _bind_hotkeys(self) -> None:
+        hk_record = str(self.engine.settings.get("hotkey_record", DEFAULTS["hotkey_record"]))
+        hk_play = str(self.engine.settings.get("hotkey_play", DEFAULTS["hotkey_play"]))
+        hk_stop = str(self.engine.settings.get("hotkey_stop", DEFAULTS["hotkey_stop"]))
+        hk_step = str(self.engine.settings.get("hotkey_step", DEFAULTS["hotkey_step"]))
+        hk_bp = str(self.engine.settings.get("hotkey_breakpoint", DEFAULTS["hotkey_breakpoint"]))
         mapping = {
-            "<f9>": lambda: self.after(0, self.toggle_record),
-            "<f10>": lambda: self.after(0, self.play_all),
-            "<f11>": lambda: self.after(0, self.stop_play),
+            hk_record: lambda: self.after(0, self.toggle_record),
+            hk_play: lambda: self.after(0, self.play_all),
+            hk_stop: lambda: self.after(0, self.stop_play),
             "<esc>": lambda: self.after(0, self.stop_play),
-            "<f8>": lambda: self.after(0, self.advance_step),
-            "<f12>": lambda: self.after(0, self.toggle_breakpoint),
+            hk_step: lambda: self.after(0, self.advance_step),
+            hk_bp: lambda: self.after(0, self.toggle_breakpoint),
             "<f1>": lambda: self.after(0, self.open_help),
         }
         try:
             self._hotkey_listener = keyboard.GlobalHotKeys(mapping)
             self._hotkey_listener.start()
         except Exception:
-            self.bind_all("<F9>", lambda e: self.toggle_record())
-            self.bind_all("<F10>", lambda e: self.play_all())
-            self.bind_all("<F11>", lambda e: self.stop_play())
-            self.bind_all("<Escape>", lambda e: self.stop_play())
-            self.bind_all("<F8>", lambda e: self.advance_step())
-            self.bind_all("<F12>", lambda e: self.toggle_breakpoint())
-            self.bind_all("<F1>", lambda e: self.open_help())
+            for hk, fn in [(hk_record, self.toggle_record), (hk_play, self.play_all), (hk_stop, self.stop_play), ("<Escape>", self.stop_play), (hk_step, self.advance_step), (hk_bp, self.toggle_breakpoint), ("<F1>", self.open_help)]:
+                try:
+                    self.bind_all(hk.upper().replace("<","<").replace(">"," >").replace(" ", ""), lambda e, f=fn: f())
+                except Exception:
+                    pass
         self.tree.bind("<Control-z>", lambda e: (self.undo(), "break")[1])
         self.tree.bind("<Control-y>", lambda e: (self.redo(), "break")[1])
 
@@ -3283,8 +3296,6 @@ class App(tk.Tk):
             self.engine.settings.update(dlg.result)
             self._save_config_now()
             self._set_status(f"Configurações salvas em {config_path()}")
-            if self.auto_play_on_open_var.get() and self.actions:
-                self.after(800, self.play_all)
 
     def open_help(self) -> None:
         HelpDialog(self)
