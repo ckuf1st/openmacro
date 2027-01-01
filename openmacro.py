@@ -2432,6 +2432,10 @@ class App(tk.Tk):
             self._set_status("Gravando... pressione F9 para parar.")
             self.btn_record.config(text="■ Parar gravação (F9)")
             self._rec_win = self._capture_foreground_window() if self.restore_window_var.get() else None
+            try:
+                self.iconify()  # minimiza para não atrapalhar a gravação
+            except Exception:
+                pass
             self.recorder.start(ignore_keys={"f9", "f10", "f11", "esc", "f8", "f12"},
                                 record_moves=self.record_moves_var.get(),
                                 record_keys=self.record_keys_var.get(),
@@ -2460,6 +2464,12 @@ class App(tk.Tk):
             self._refresh()
             self._set_status(f"Gravação parada. {len(actions)} ações capturadas (total {len(self.actions)}).")
             self.btn_record.config(text="● Gravar (F9)")
+            try:
+                self.deiconify()
+                self.lift()
+                self.focus_force()
+            except Exception:
+                pass
 
     def play_all(self) -> None:
         self._play_actions(self.actions)
