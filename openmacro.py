@@ -153,6 +153,8 @@ DEFAULTS = {
     "smooth_moves": False,
     "restore_window": True,
     "post_beep": False,
+    "random_delay_ms": 0,
+    "restore_mouse_pos": False,
     "tesseract_cmd": r"C:\\Program Files\\Tesseract-OCR\\tesseract.exe",
     "tessdata_dir": _default_tessdata_dir(),
     "ai_base_url": "https://api.openai.com/v1/chat/completions",
@@ -682,7 +684,7 @@ class Engine:
             return {k: self._render(v) for k, v in value.items()}
         return value
 
-    def play(self, actions: list[Action], speed: float = 1.0, repeat: int = 1, play_moves: bool = True, on_done=None, breakpoints=None, on_index=None) -> None:
+    def play(self, actions: list[Action], speed: float = 1.0, repeat: int = 1, play_moves: bool = True, on_done=None, breakpoints=None, on_index=None, random_delay_ms: int = 0, restore_mouse_pos: bool = False) -> None:
         with self._lock:
             if self.playing:
                 if on_done: on_done("busy")
@@ -697,7 +699,16 @@ class Engine:
             try:
                 mctl = mouse.Controller()
                 kctl = keyboard.Controller()
-                for _ in range(max(1, repeat)):
+                start_pos = None
+                try:
+                    start_pos = mctl.position
+                except Exception:
+                    start_pos = None
+                loops = 0
+                while True:
+                    if repeat > 0 and loops >= repeat:
+                        break
+                    loops += 1
                     if self._stop.is_set():
                         status = "stopped"; break
                     # build label index
@@ -724,8 +735,14 @@ class Engine:
                             self._wait_advance()
                             if self._stop.is_set():
                                 status = "stopped"; break
-                        # delay
+                        # delay (+ random extra)
                         d = int(a.delay_ms / max(speed, 0.01))
+                        if random_delay_ms and random_delay_ms > 0:
+                            try:
+                                import random as _random
+                                d += int(_random.randint(0, int(random_delay_ms)) / max(speed, 0.01))
+                            except Exception:
+                                pass
                         self._cur_delay_ms = d
                         if d > 0 and not self._sleep_ms(d):
                             status = "stopped"; break
@@ -746,6 +763,11 @@ class Engine:
                             continue
                     if status == "stopped":
                         break
+                if restore_mouse_pos and start_pos is not None:
+                    try:
+                        mctl.position = start_pos
+                    except Exception:
+                        pass
             except Exception as e:
                 self.vars["__last_error__"] = str(e)
                 status = f"error: {e}"
@@ -2193,13 +2215,18 @@ class App(tk.Tk):
         ttk.Label(play_box, text="Velocidade").pack(side="left", padx=(4, 2))
         self.speed_var = tk.StringVar(value="1.0")
         ttk.Spinbox(play_box, from_=0.1, to=16.0, increment=0.1, textvariable=self.speed_var, width=5).pack(side="left", padx=(0, 8))
-        ttk.Label(play_box, text="Repetições").pack(side="left", padx=(0, 2))
+        ttk.Label(play_box, text="Repetições (0=contínuo)").pack(side="left", padx=(0, 2))
         self.repeat_var = tk.StringVar(value="1")
-        ttk.Spinbox(play_box, from_=1, to=99999, increment=1, textvariable=self.repeat_var, width=6).pack(side="left", padx=(0, 8))
+        ttk.Spinbox(play_box, from_=0, to=99999, increment=1, textvariable=self.repeat_var, width=6).pack(side="left", padx=(0, 8))
+        ttk.Label(play_box, text="Delay aleatório +ms").pack(side="left", padx=(0, 2))
+        self.random_delay_var = tk.StringVar(value="0")
+        ttk.Spinbox(play_box, from_=0, to=60000, increment=50, textvariable=self.random_delay_var, width=6).pack(side="left", padx=(0, 8))
         self.play_moves_var = tk.BooleanVar(value=True)
         ttk.Checkbutton(play_box, text="Movimentos", variable=self.play_moves_var).pack(side="left", padx=4)
         self.smooth_var = tk.BooleanVar(value=False)
         ttk.Checkbutton(play_box, text="Suavizar", variable=self.smooth_var).pack(side="left", padx=4)
+        self.restore_mouse_pos_var = tk.BooleanVar(value=bool(self.engine.settings.get("restore_mouse_pos", False)))
+        ttk.Checkbutton(play_box, text="Restaurar mouse ao final", variable=self.restore_mouse_pos_var).pack(side="left", padx=4)
         self.post_beep_var = tk.BooleanVar(value=False)
         ttk.Checkbutton(play_box, text="Beep ao terminar", variable=self.post_beep_var).pack(side="left", padx=4)
 
@@ -2493,11 +2520,15 @@ class App(tk.Tk):
         try:
             speed = float(self.speed_var.get().replace(",", "."))
             repeat = int(float(self.repeat_var.get()))
+            random_delay_ms = int(float(self.random_delay_var.get().replace(",", ".")))
         except Exception:
             messagebox.showerror(APP_NAME, "Velocidade/repetições inválidas.")
             return
+        if repeat < 0: repeat = 0
+        if random_delay_ms < 0: random_delay_ms = 0
         self.engine.settings.update(self.engine_settings_snapshot())
-        self._set_status(f"Tocando {len(actions)} ações (x{speed}, {repeat} repetições)...")
+        rep_txt = "contínuo" if repeat == 0 else f"{repeat} repetições"
+        self._set_status(f"Tocando {len(actions)} ações (x{speed}, {rep_txt})...")
         def on_done(status: str):
             def ui():
                 if str(status).startswith("error"):
@@ -2525,7 +2556,7 @@ class App(tk.Tk):
                 if at_bp:
                     self._set_status(f"⏸ Pausado no breakpoint: ação {idx+1} (F8 continua, F11 para).")
             self.after(0, ui)
-        self.engine.play(actions, speed=speed, repeat=repeat, play_moves=self.play_moves_var.get(), on_done=on_done, breakpoints=bps, on_index=on_index)
+        self.engine.play(actions, speed=speed, repeat=repeat, play_moves=self.play_moves_var.get(), on_done=on_done, breakpoints=bps, on_index=on_index, random_delay_ms=random_delay_ms, restore_mouse_pos=self.restore_mouse_pos_var.get())
 
     def stop_play(self) -> None:
         if self.engine.playing:
@@ -3036,6 +3067,8 @@ class App(tk.Tk):
                 if "record_clicks" in s: self.record_clicks_var.set(bool(s.get("record_clicks")))
                 if "record_click_images" in s: self.record_click_images_var.set(bool(s.get("record_click_images")))
                 if "record_click_image_wait_until_found" in s: self.record_click_image_wait_until_found_var.set(bool(s.get("record_click_image_wait_until_found")))
+                if "random_delay_ms" in s: self.random_delay_var.set(str(s.get("random_delay_ms")))
+                if "restore_mouse_pos" in s: self.restore_mouse_pos_var.set(bool(s.get("restore_mouse_pos")))
             self.current_file = path
             self._refresh()
             self._set_status(f"Carregado {len(self.actions)} ações de {path}")
@@ -3080,6 +3113,7 @@ class App(tk.Tk):
             ("record_clicks", self.record_clicks_var),
             ("record_click_images", self.record_click_images_var),
             ("record_click_image_wait_until_found", self.record_click_image_wait_until_found_var),
+            ("restore_mouse_pos", self.restore_mouse_pos_var),
             ("record_moves", self.record_moves_var),
             ("consolidate_moves", self.consolidate_var),
             ("play_moves", self.play_moves_var),
@@ -3101,6 +3135,8 @@ class App(tk.Tk):
             "record_clicks": self.record_clicks_var.get(),
             "record_click_images": self.record_click_images_var.get(),
             "record_click_image_wait_until_found": self.record_click_image_wait_until_found_var.get(),
+            "random_delay_ms": int(float(self.random_delay_var.get() or 0)),
+            "restore_mouse_pos": self.restore_mouse_pos_var.get(),
             "record_moves": self.record_moves_var.get(),
             "consolidate_moves": self.consolidate_var.get(),
             "play_moves": self.play_moves_var.get(),
