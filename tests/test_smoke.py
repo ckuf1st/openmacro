@@ -303,6 +303,14 @@ def test_scroll_preserves_playback_settings(gui):
     assert gui.repeat_var.get() == "1"
     assert repeat.winfo_rooty() < top
 
+    schedule = next(w for w in descendants(tabs) if isinstance(w, om.ttk.Entry)
+                    and str(w.cget("textvariable")) == str(gui.schedule_var))
+    gui.tree.focus_force()
+    gui.update()
+    schedule.focus_set()
+    gui.update()
+    assert schedule.winfo_rooty() + schedule.winfo_height() <= tabs.winfo_rooty() + tabs.winfo_height()
+
 
 def test_gui_undo_redo(gui):
     gui.withdraw()

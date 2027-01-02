@@ -2306,6 +2306,9 @@ class App(tk.Tk):
             self.bind_class(scroll_tag, event, scroll)
 
         def reveal(event):
+            # FocusIn also fires for ancestors of the focused control.
+            if event.widget != self.focus_get():
+                return
             top = event.widget.winfo_rooty() - canvas.winfo_rooty()
             bottom = top + event.widget.winfo_height()
             if top < 0 or bottom > canvas.winfo_height():
