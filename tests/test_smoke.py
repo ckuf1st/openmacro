@@ -268,7 +268,8 @@ def test_gui_smoke(gui):
 
 def test_gui_compact_editor(gui):
     gui.geometry("980x560")
-    gui.update_idletasks()
+    # Windows delivers the initial map/resize events outside the idle queue.
+    gui.update()
     assert gui.tree.winfo_width() > gui.winfo_width() / 2
     assert gui.empty.winfo_ismapped()
     for button in (gui.btn_record, gui.btn_play, gui.btn_play_sel, gui.btn_stop):
@@ -280,7 +281,7 @@ def test_gui_compact_editor(gui):
     assert gui.count_var.get() == "1 ação"
     gui._select_index(0)
     gui.delete_selected()
-    gui.update_idletasks()
+    gui.update()
     assert gui.empty.winfo_ismapped()
 
 
