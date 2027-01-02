@@ -157,11 +157,13 @@ DEFAULTS = {
     "restore_mouse_pos": False,
     "auto_play_on_open": False,
     "minimize_to_tray": False,
+    "minimize_on_play": False,
     "hotkey_record": "<f9>",
     "hotkey_play": "<f10>",
     "hotkey_stop": "<f11>",
     "hotkey_step": "<f8>",
     "hotkey_breakpoint": "<f12>",
+    "hotkey_pause": "<f6>",
     "tesseract_cmd": r"C:\\Program Files\\Tesseract-OCR\\tesseract.exe",
     "tessdata_dir": _default_tessdata_dir(),
     "ai_base_url": "https://api.openai.com/v1/chat/completions",
@@ -233,6 +235,7 @@ ACTION_TYPES = [
     "get_pixel_color",
     "wait_for_file",
     "wait_until_time",
+    "wait_for_process",
     "wait_for_text_on_screen",
     "wait_for_key",
     "find_text_click",
@@ -1019,6 +1022,8 @@ class Engine:
             self._do_get_pixel_color(p)
         elif k == "wait_for_file":
             return self._do_wait_for_file(p)
+        elif k == "wait_for_process":
+            return self._do_wait_for_process(p)
         elif k == "wait_until_time":
             return self._do_wait_until_time(p)
         elif k == "wait_for_text_on_screen":
@@ -1618,6 +1623,29 @@ class Engine:
             time.sleep(0.3)
         return "__STOP__"
 
+    def _do_wait_for_process(self, p: dict[str, Any]):
+        name = str(p.get("process_name", "")).strip().lower()
+        appear = bool(p.get("appear", True))
+        timeout_s = float(p.get("timeout_s", 30))
+        deadline = now() + timeout_s
+        while not self._stop.is_set():
+            found = False
+            try:
+                out = subprocess.check_output(['tasklist','/FO','CSV','/NH'], text=True, encoding='utf-8', errors='ignore')
+                for line in out.splitlines():
+                    if line.lower().startswith('"' + name + '"'):
+                        found = True
+                        break
+            except Exception:
+                found = False
+            if (appear and found) or ((not appear) and (not found)):
+                self.vars["__last_process__"] = {"name": name, "found": found}
+                return None
+            if now() >= deadline:
+                return self._timeout_result(p, f"processo não {'encontrado' if appear else 'encerrado'}: {name}")
+            time.sleep(0.3)
+        return "__STOP__"
+
     def _do_wait_until_time(self, p: dict[str, Any]):
         target = str(p.get("time", "00:00:00"))
         while not self._stop.is_set():
@@ -2036,6 +2064,7 @@ class SettingsDialog(tk.Toplevel):
             ("hotkey_stop", "Hotkey Parar (ex.: <f11>)"),
             ("hotkey_step", "Hotkey Passo (ex.: <f8>)"),
             ("hotkey_breakpoint", "Hotkey Breakpoint (ex.: <f12>)"),
+            ("hotkey_pause", "Hotkey Pausa (ex.: <f6>)"),
         ]
         for i, (key, label) in enumerate(fields):
             ttk.Label(frm, text=label).grid(row=i, column=0, sticky="w", pady=4)
@@ -2279,6 +2308,7 @@ class App(tk.Tk):
         ttk.Button(files, text="Salvar como…", command=self.save_macro_as).pack(side="left", padx=2)
         ttk.Button(files, text="Exportar CSV", command=self.export_csv).pack(side="left", padx=2)
         ttk.Button(files, text="Edição em lote", command=self.open_bulk_edit).pack(side="left", padx=2)
+        ttk.Button(files, text="Testar ação", command=self.test_selected_action).pack(side="left", padx=2)
 
         ttk.Separator(toolbar, orient="vertical").pack(side="left", fill="y", padx=10)
         btn_settings = ttk.Button(toolbar, text="⚙  Configurações", command=self.open_settings)
@@ -2344,6 +2374,8 @@ class App(tk.Tk):
         ttk.Checkbutton(play_box, text="Auto-play ao abrir", variable=self.auto_play_on_open_var).pack(side="left", padx=4)
         self.minimize_to_tray_var = tk.BooleanVar(value=bool(self.engine.settings.get("minimize_to_tray", False)))
         ttk.Checkbutton(play_box, text="Minimizar para bandeja", variable=self.minimize_to_tray_var).pack(side="left", padx=4)
+        self.minimize_on_play_var = tk.BooleanVar(value=bool(self.engine.settings.get("minimize_on_play", False)))
+        ttk.Checkbutton(play_box, text="Minimizar ao reproduzir", variable=self.minimize_on_play_var).pack(side="left", padx=4)
 
         sched_box = ttk.LabelFrame(opts_row2, text="Agendamento", style="Section.TLabelframe", padding=6)
         sched_box.pack(side="left", fill="x")
@@ -2518,6 +2550,29 @@ class App(tk.Tk):
                 pass
         return sorted(set(i for i in sel if 0 <= i < len(self.actions)))
 
+    def copy_selected_actions(self) -> None:
+        idxs = self._selected_indices()
+        if not idxs:
+            return
+        self._copied_actions = [self.actions[i].to_dict() for i in idxs]
+        self._set_status(f"Copiadas {len(idxs)} ação(ões).")
+
+    def paste_actions(self) -> None:
+        items = getattr(self, '_copied_actions', None)
+        if not items:
+            self._set_status("Nada para colar.")
+            return
+        self._push_undo()
+        insert_at = len(self.actions)
+        idxs = self._selected_indices()
+        if idxs:
+            insert_at = max(idxs) + 1
+        new_actions = [Action.from_dict(it) for it in items]
+        self.actions[insert_at:insert_at] = new_actions
+        self._refresh()
+        self._select_index(insert_at)
+        self._set_status(f"Coladas {len(new_actions)} ação(ões).")
+
     @staticmethod
     def _kind_tag(kind: str) -> str:
         if kind.startswith("mouse"):
@@ -2530,7 +2585,7 @@ class App(tk.Tk):
             return "window"
         if kind in ("open_url", "web_scrape", "run_command", "file_read", "file_write", "clipboard_set", "clipboard_get", "ai_prompt"):
             return "io"
-        if kind in ("set_variable", "calc_variable", "if_goto", "label", "goto", "repeat_start", "repeat_end", "delay", "wait_for_file", "wait_until_time", "embed_macro", "comment", "message_box", "notification", "beep"):
+        if kind in ("set_variable", "calc_variable", "if_goto", "label", "goto", "repeat_start", "repeat_end", "delay", "wait_for_file", "wait_until_time", "wait_for_process", "embed_macro", "comment", "message_box", "notification", "beep"):
             return "control"
         return ""
 
@@ -2551,11 +2606,13 @@ class App(tk.Tk):
         hk_stop = str(self.engine.settings.get("hotkey_stop", DEFAULTS["hotkey_stop"]))
         hk_step = str(self.engine.settings.get("hotkey_step", DEFAULTS["hotkey_step"]))
         hk_bp = str(self.engine.settings.get("hotkey_breakpoint", DEFAULTS["hotkey_breakpoint"]))
+        hk_pause = str(self.engine.settings.get("hotkey_pause", DEFAULTS.get("hotkey_pause","<f6>")))
         mapping = {
             hk_record: lambda: self.after(0, self.toggle_record),
             hk_play: lambda: self.after(0, self.play_all),
             hk_stop: lambda: self.after(0, self.stop_play),
             "<esc>": lambda: self.after(0, self.stop_play),
+            hk_pause: lambda: self.after(0, self.toggle_pause_play),
             hk_step: lambda: self.after(0, self.advance_step),
             hk_bp: lambda: self.after(0, self.toggle_breakpoint),
             "<f1>": lambda: self.after(0, self.open_help),
@@ -2564,13 +2621,15 @@ class App(tk.Tk):
             self._hotkey_listener = keyboard.GlobalHotKeys(mapping)
             self._hotkey_listener.start()
         except Exception:
-            for hk, fn in [(hk_record, self.toggle_record), (hk_play, self.play_all), (hk_stop, self.stop_play), ("<Escape>", self.stop_play), (hk_step, self.advance_step), (hk_bp, self.toggle_breakpoint), ("<F1>", self.open_help)]:
+            for hk, fn in [(hk_record, self.toggle_record), (hk_play, self.play_all), (hk_stop, self.stop_play), ("<Escape>", self.stop_play), (hk_step, self.advance_step), (hk_bp, self.toggle_breakpoint), (hk_pause, self.toggle_pause_play), ("<F2>", self.capture_click_at_cursor), ("<F3>", self.capture_image_click_at_cursor), ("<F1>", self.open_help)]:
                 try:
                     self.bind_all(hk.upper().replace("<","<").replace(">"," >").replace(" ", ""), lambda e, f=fn: f())
                 except Exception:
                     pass
         self.tree.bind("<Control-z>", lambda e: (self.undo(), "break")[1])
         self.tree.bind("<Control-y>", lambda e: (self.redo(), "break")[1])
+        self.tree.bind("<Control-c>", lambda e: (self.copy_selected_actions(), "break")[1])
+        self.tree.bind("<Control-v>", lambda e: (self.paste_actions(), "break")[1])
 
     # ---- record/play ----
     def toggle_record(self) -> None:
@@ -2647,8 +2706,14 @@ class App(tk.Tk):
         self.engine.settings.update(self.engine_settings_snapshot())
         rep_txt = "contínuo" if repeat == 0 else f"{repeat} repetições"
         self._set_status(f"Tocando {len(actions)} ações (x{speed}, {rep_txt})...")
+        if getattr(self, 'minimize_on_play_var', None) and self.minimize_on_play_var.get():
+            try: self.iconify()
+            except Exception: pass
         def on_done(status: str):
             def ui():
+                if getattr(self, 'minimize_on_play_var', None) and self.minimize_on_play_var.get():
+                    try: self.deiconify(); self.lift()
+                    except Exception: pass
                 if str(status).startswith("error"):
                     self._set_status(status)
                     messagebox.showerror(APP_NAME, status)
@@ -2680,6 +2745,71 @@ class App(tk.Tk):
         if self.engine.playing:
             self.engine.stop()
             self._set_status("Parando...")
+
+    def test_selected_action(self) -> None:
+        idxs = self._selected_indices()
+        if len(idxs) != 1:
+            self._set_status("Selecione 1 ação para testar.")
+            return
+        if self.recorder.recording or self.engine.playing:
+            return
+        a = self.actions[idxs[0]]
+        self._set_status(f"Testando ação {idxs[0]+1}: {a.kind}...")
+        def on_done(status: str):
+            def ui():
+                if str(status).startswith("error"):
+                    self._set_status(status)
+                    messagebox.showerror(APP_NAME, status)
+                else:
+                    lm = self.engine.vars.get('__last_match__')
+                    extra = f" | match={lm}" if lm else ""
+                    err = self.engine.vars.get('__last_error__')
+                    if err: extra += f" | erro={err}"
+                    self._set_status(f"Teste concluído: {status}{extra}")
+            self.after(0, ui)
+        self.engine.play([a], speed=1.0, repeat=1, play_moves=self.play_moves_var.get(), on_done=on_done, breakpoints=set(), on_index=None,
+                         random_delay_ms=0, restore_mouse_pos=False)
+
+    def toggle_pause_play(self) -> None:
+        # pausa simples: usa stop+resume não implementado; por enquanto informa
+        if self.engine.playing:
+            self._set_status("Pausa total não suportada nesta versão (use Passo a passo F8 ou Parar).")
+        else:
+            self._set_status("Nada em reprodução.")
+
+
+    def capture_click_at_cursor(self) -> None:
+        """F2: insere clique na posição atual do mouse."""
+        try:
+            from pynput import mouse as _m
+            x,y = _m.Controller().position
+            a = Action(kind="mouse_click", params={"x": int(x), "y": int(y), "button": "left", "pressed": True, "clicks": 1, "position_mode": "absolute", "window_title": "", "randomize_px": 0}, delay_ms=0)
+            self._push_undo(); self.actions.append(a); self._refresh(); self._select_index(len(self.actions)-1)
+            self._set_status(f"F2: clique capturado em ({int(x)},{int(y)})")
+        except Exception as e:
+            self._set_status(f"Falha captura F2: {e}")
+
+    def capture_image_click_at_cursor(self) -> None:
+        """F3: captura imagem 30x30 no cursor e insere find_image_click."""
+        try:
+            from pynput import mouse as _m
+            x,y = _m.Controller().position
+            if ImageGrab is None:
+                self._set_status("F3: captura indisponível (PIL).")
+                return
+            radius=15
+            img = ImageGrab.grab(bbox=(int(x)-radius,int(y)-radius,int(x)+radius,int(y)+radius))
+            out_dir = _base_dir() / "captures"
+            out_dir.mkdir(parents=True, exist_ok=True)
+            ts = time.strftime("%Y%m%d_%H%M%S")
+            path = out_dir / f"manual_{ts}_{int(x)}_{int(y)}.png"
+            img.save(path)
+            a = Action(kind="find_image_click", params={"image": str(path), "confidence": 0.70, "timeout_s": 10, "button":"left","on_timeout":"stop","wait_until_found":False,"fallback_to_recorded":True,"_recorded_x":int(x),"_recorded_y":int(y)}, delay_ms=0)
+            self._push_undo(); self.actions.append(a); self._refresh(); self._select_index(len(self.actions)-1)
+            self._set_status(f"F3: imagem capturada {path.name} ({int(x)},{int(y)})")
+        except Exception as e:
+            self._set_status(f"Falha captura F3: {e}")
+
 
     # ---- edit ----
     def edit_selected(self) -> None:
@@ -3193,6 +3323,7 @@ class App(tk.Tk):
                 if "restore_mouse_pos" in s: self.restore_mouse_pos_var.set(bool(s.get("restore_mouse_pos")))
                 if "auto_play_on_open" in s: self.auto_play_on_open_var.set(bool(s.get("auto_play_on_open")))
                 if "minimize_to_tray" in s: self.minimize_to_tray_var.set(bool(s.get("minimize_to_tray")))
+                if "minimize_on_play" in s: self.minimize_on_play_var.set(bool(s.get("minimize_on_play")))
             self.current_file = path
             self._refresh()
             self._set_status(f"Carregado {len(self.actions)} ações de {path}")
@@ -3240,6 +3371,7 @@ class App(tk.Tk):
             ("restore_mouse_pos", self.restore_mouse_pos_var),
             ("auto_play_on_open", self.auto_play_on_open_var),
             ("minimize_to_tray", self.minimize_to_tray_var),
+            ("minimize_on_play", self.minimize_on_play_var),
             ("record_moves", self.record_moves_var),
             ("consolidate_moves", self.consolidate_var),
             ("play_moves", self.play_moves_var),
@@ -3265,6 +3397,7 @@ class App(tk.Tk):
             "restore_mouse_pos": self.restore_mouse_pos_var.get(),
             "auto_play_on_open": self.auto_play_on_open_var.get(),
             "minimize_to_tray": self.minimize_to_tray_var.get(),
+            "minimize_on_play": self.minimize_on_play_var.get(),
             "record_moves": self.record_moves_var.get(),
             "consolidate_moves": self.consolidate_var.get(),
             "play_moves": self.play_moves_var.get(),
