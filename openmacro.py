@@ -156,6 +156,7 @@ DEFAULTS = {
     "random_delay_ms": 0,
     "restore_mouse_pos": False,
     "auto_play_on_open": False,
+    "minimize_to_tray": False,
     "hotkey_record": "<f9>",
     "hotkey_play": "<f10>",
     "hotkey_stop": "<f11>",
@@ -279,7 +280,7 @@ def default_params(kind: str) -> dict[str, Any]:
         "delay": {"ms": 1000},
         "screenshot": {"path": "screenshot.png", "region": None},
         "ocr": {"region": None, "lang": "eng", "var": "ocr_text"},
-        "find_image_click": {"image": "target.png", "confidence": 0.70, "timeout_s": 10, "button": "left", "on_timeout": "continue", "wait_until_found": False},
+        "find_image_click": {"image": "target.png", "confidence": 0.70, "timeout_s": 10, "button": "left", "on_timeout": "continue", "wait_until_found": False, "fallback_to_recorded": True},
         "wait_for_image": {"image": "target.png", "confidence": 0.70, "timeout_s": 10, "on_timeout": "continue", "wait_until_found": False},
         "open_url": {"url": "https://example.com"},
         "run_command": {"command": "notepad.exe", "wait": False},
@@ -376,7 +377,8 @@ class Action:
             return f"OCR ({p.get('lang')}) -> ${p.get('var')}"
         if k == "find_image_click":
             w = " aguardar até achar" if p.get('wait_until_found') else f" timeout {p.get('timeout_s')}s"
-            return f"achar imagem {p.get('image')} e clicar (conf {p.get('confidence')},{w})"
+            fb = " +fallback coord" if p.get('fallback_to_recorded') else ""
+            return f"achar imagem {p.get('image')} e clicar (conf {p.get('confidence')},{w}{fb})"
         if k == "wait_for_image":
             w = "aguardar até achar" if p.get('wait_until_found') else f"timeout {p.get('timeout_s')}s"
             return f"esperar imagem {p.get('image')} ({w})"
@@ -572,6 +574,7 @@ class Recorder:
                     "button": button_name,
                     "on_timeout": "stop",
                     "wait_until_found": bool(self._record_click_image_wait_until_found),
+                    "fallback_to_recorded": True,
                     "_recorded_x": int(x),
                     "_recorded_y": int(y),
                 })
@@ -1173,6 +1176,18 @@ class Engine:
                 return None
             if (not wait_until_found) and now() >= deadline:
                 self.vars["__last_match__"] = None
+                # fallback: se não achou imagem, usa coordenada gravada
+                if click and bool(p.get("fallback_to_recorded", False)) and ("_recorded_x" in p or "x" in p) and ("_recorded_y" in p or "y" in p):
+                    rx = int(p.get("_recorded_x", p.get("x", 0)))
+                    ry = int(p.get("_recorded_y", p.get("y", 0)))
+                    try:
+                        mctl.position = (rx, ry)
+                        btn = str_to_btn(button)
+                        mctl.click(btn, 1)
+                        self.vars["__last_error__"] = "imagem não encontrada; usado fallback de coordenada gravada"
+                        return None
+                    except Exception:
+                        pass
                 return self._timeout_result(p, "imagem não encontrada")
             time.sleep(0.25)
         return "__STOP__"
@@ -2327,6 +2342,8 @@ class App(tk.Tk):
         ttk.Checkbutton(play_box, text="Beep ao terminar", variable=self.post_beep_var).pack(side="left", padx=4)
         self.auto_play_on_open_var = tk.BooleanVar(value=bool(self.engine.settings.get("auto_play_on_open", False)))
         ttk.Checkbutton(play_box, text="Auto-play ao abrir", variable=self.auto_play_on_open_var).pack(side="left", padx=4)
+        self.minimize_to_tray_var = tk.BooleanVar(value=bool(self.engine.settings.get("minimize_to_tray", False)))
+        ttk.Checkbutton(play_box, text="Minimizar para bandeja", variable=self.minimize_to_tray_var).pack(side="left", padx=4)
 
         sched_box = ttk.LabelFrame(opts_row2, text="Agendamento", style="Section.TLabelframe", padding=6)
         sched_box.pack(side="left", fill="x")
@@ -3175,6 +3192,7 @@ class App(tk.Tk):
                 if "random_delay_ms" in s: self.random_delay_var.set(str(s.get("random_delay_ms")))
                 if "restore_mouse_pos" in s: self.restore_mouse_pos_var.set(bool(s.get("restore_mouse_pos")))
                 if "auto_play_on_open" in s: self.auto_play_on_open_var.set(bool(s.get("auto_play_on_open")))
+                if "minimize_to_tray" in s: self.minimize_to_tray_var.set(bool(s.get("minimize_to_tray")))
             self.current_file = path
             self._refresh()
             self._set_status(f"Carregado {len(self.actions)} ações de {path}")
@@ -3221,6 +3239,7 @@ class App(tk.Tk):
             ("record_click_image_wait_until_found", self.record_click_image_wait_until_found_var),
             ("restore_mouse_pos", self.restore_mouse_pos_var),
             ("auto_play_on_open", self.auto_play_on_open_var),
+            ("minimize_to_tray", self.minimize_to_tray_var),
             ("record_moves", self.record_moves_var),
             ("consolidate_moves", self.consolidate_var),
             ("play_moves", self.play_moves_var),
@@ -3245,6 +3264,7 @@ class App(tk.Tk):
             "random_delay_ms": int(float(self.random_delay_var.get() or 0)),
             "restore_mouse_pos": self.restore_mouse_pos_var.get(),
             "auto_play_on_open": self.auto_play_on_open_var.get(),
+            "minimize_to_tray": self.minimize_to_tray_var.get(),
             "record_moves": self.record_moves_var.get(),
             "consolidate_moves": self.consolidate_var.get(),
             "play_moves": self.play_moves_var.get(),
