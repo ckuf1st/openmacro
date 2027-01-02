@@ -2346,8 +2346,18 @@ class App(tk.Tk):
         bottom.pack(side="bottom", fill="x")
         self.status_var = tk.StringVar(value="Pronto")
         ttk.Label(bottom, textvariable=self.status_var, anchor="w").pack(side="left")
-        ttk.Label(bottom, text="Duplo-clique para editar   •   Arraste para reordenar   •   F12 para breakpoint",
-                  style="Muted.TLabel", anchor="e").pack(side="right", padx=(12, 0))
+        hint_area = ttk.Frame(bottom)
+        hint_area.pack(side="right", fill="both", expand=True, padx=(12, 0))
+        hint = ttk.Label(hint_area, style="Muted.TLabel",
+                         text="Duplo-clique para editar   •   Arraste para reordenar   •   F12 para breakpoint")
+
+        def fit_hint(event):
+            if event.width >= hint.winfo_reqwidth():
+                hint.place(relx=1, rely=0.5, anchor="e")
+            else:
+                hint.place_forget()
+
+        hint_area.bind("<Configure>", fit_hint)
 
         main = ttk.Frame(self, style="Workspace.TFrame")
         main.pack(fill="both", expand=True, padx=14, pady=14)
