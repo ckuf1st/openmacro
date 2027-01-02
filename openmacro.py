@@ -2296,23 +2296,23 @@ class App(tk.Tk):
         canvas.bind("<Configure>", lambda e: canvas.itemconfigure(win, width=e.width))
 
         def scroll(event):
-            if str(event.widget).startswith(str(canvas) + ".") or event.widget == canvas:
-                if canvas.yview() != (0.0, 1.0):
-                    canvas.yview_scroll(-1 if event.num == 4 or event.delta > 0 else 1, "units")
+            if canvas.yview() != (0.0, 1.0):
+                canvas.yview_scroll(-1 if event.num == 4 or event.delta > 0 else 1, "units")
+            return "break"
 
+        scroll_tag = f"Scroll:{canvas}"
+        canvas.bindtags((scroll_tag, *canvas.bindtags()))
         for event in ("<MouseWheel>", "<Button-4>", "<Button-5>"):
-            self.bind(event, scroll, add="+")
+            self.bind_class(scroll_tag, event, scroll)
 
         def reveal(event):
-            if not str(event.widget).startswith(str(inner) + "."):
-                return
             top = event.widget.winfo_rooty() - canvas.winfo_rooty()
             bottom = top + event.widget.winfo_height()
             if top < 0 or bottom > canvas.winfo_height():
                 offset = top if top < 0 else bottom - canvas.winfo_height()
                 canvas.yview_moveto((canvas.canvasy(0) + offset) / inner.winfo_height())
 
-        self.bind("<FocusIn>", reveal, add="+")
+        self.bind_class(scroll_tag, "<FocusIn>", reveal)
         canvas.pack(side="left", fill="both", expand=True)
         vsb.pack(side="right", fill="y")
         return container, inner
@@ -2582,6 +2582,9 @@ class App(tk.Tk):
         }
         def _walk(w):
             for c in w.winfo_children():
+                if w.bindtags()[0].startswith("Scroll:"):
+                    # Handle the wheel before native Spinbox bindings change playback settings.
+                    c.bindtags((w.bindtags()[0], *c.bindtags()))
                 try:
                     txt = c.cget("text")
                 except Exception:

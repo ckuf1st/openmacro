@@ -285,6 +285,25 @@ def test_gui_compact_editor(gui):
     assert gui.empty.winfo_ismapped()
 
 
+def test_scroll_preserves_playback_settings(gui):
+    def descendants(widget):
+        for child in widget.winfo_children():
+            yield child
+            yield from descendants(child)
+
+    gui.geometry("980x560")
+    tabs = next(w for w in descendants(gui) if isinstance(w, om.ttk.Notebook))
+    tabs.select(2)
+    gui.update()
+    repeat = next(w for w in descendants(tabs) if isinstance(w, om.ttk.Spinbox)
+                  and str(w.cget("textvariable")) == str(gui.repeat_var))
+    top = repeat.winfo_rooty()
+    repeat.event_generate("<MouseWheel>", delta=-120)
+    gui.update()
+    assert gui.repeat_var.get() == "1"
+    assert repeat.winfo_rooty() < top
+
+
 def test_gui_undo_redo(gui):
     gui.withdraw()
     gui.actions = [A("comment", text="a"), A("comment", text="b")]
