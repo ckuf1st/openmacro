@@ -238,51 +238,96 @@ def test_cli_play_variable_macro(tmp_path):
 
 # --------------------------------------------------------------------------- GUI (optional)
 
-def test_gui_smoke(tmp_path, monkeypatch):
-    tk = pytest.importorskip("tkinter")
+@pytest.fixture
+def gui(tmp_path, monkeypatch):
+    pytest.importorskip("tkinter")
     monkeypatch.setenv(om.CONFIG_ENV, str(tmp_path / "cfg.json"))
+    # Widget tests don't need a global keyboard listener on the host desktop.
+    monkeypatch.setattr(om.App, "_bind_hotkeys", lambda self: None)
     try:
         app = om.App()
-    except tk.TclError as e:  # pragma: no cover
+    except om.tk.TclError as e:  # pragma: no cover
+        if "display" not in str(e).lower():
+            raise
         pytest.skip(f"no display: {e}")
     try:
-        app.withdraw()
-        snap = app.settings_snapshot()
-        assert "ai_api_key" not in snap
-        assert "ai_model" not in snap
-        # undo / redo
-        app.actions = [A("comment", text="a"), A("comment", text="b")]
-        app._refresh()
-        app.delete_selected()
+        yield app
     finally:
         app._on_close()
 
 
-def test_gui_undo_redo(tmp_path, monkeypatch):
-    tk = pytest.importorskip("tkinter")
-    monkeypatch.setenv(om.CONFIG_ENV, str(tmp_path / "cfg.json"))
-    try:
-        app = om.App()
-    except tk.TclError as e:  # pragma: no cover
-        pytest.skip(f"no display: {e}")
-    try:
-        app.withdraw()
-        app.actions = [A("comment", text="a"), A("comment", text="b")]
-        app._refresh()
-        app._select_index(0)
-        app.delete_selected()
-        assert len(app.actions) == 1
-        app.undo()
-        assert len(app.actions) == 2
-        app.redo()
-        assert len(app.actions) == 1
-        # schedule cancel clears persisted time
-        app.schedule_var.set("23:59")
-        app.schedule_play(persist=True)
-        assert app._sched_stop is not None
-        app.cancel_schedule()
-        assert app._sched_stop is None
-        assert app.schedule_var.get() == ""
-        assert om.load_config().get("schedule_time") == ""
-    finally:
-        app._on_close()
+def test_gui_smoke(gui):
+    gui.withdraw()
+    snap = gui.settings_snapshot()
+    assert "ai_api_key" not in snap
+    assert "ai_model" not in snap
+    gui.actions = [A("comment", text="a"), A("comment", text="b")]
+    gui._refresh()
+    gui.delete_selected()
+
+
+def test_gui_compact_editor(gui):
+    gui.geometry("980x560")
+    # Windows delivers the initial map/resize events outside the idle queue.
+    gui.update()
+    assert gui.tree.winfo_width() > gui.winfo_width() / 2
+    assert gui.empty.winfo_ismapped()
+    for button in (gui.btn_record, gui.btn_play, gui.btn_play_sel, gui.btn_stop):
+        assert button.winfo_ismapped()
+        assert button.winfo_width() >= button.winfo_reqwidth()
+    gui.actions = [A("comment", text="a")]
+    gui._refresh()
+    assert not gui.empty.winfo_ismapped()
+    assert gui.count_var.get() == "1 ação"
+    gui._select_index(0)
+    gui.delete_selected()
+    gui.update()
+    assert gui.empty.winfo_ismapped()
+
+
+def test_scroll_preserves_playback_settings(gui):
+    def descendants(widget):
+        for child in widget.winfo_children():
+            yield child
+            yield from descendants(child)
+
+    gui.geometry("980x560")
+    tabs = next(w for w in descendants(gui) if isinstance(w, om.ttk.Notebook))
+    tabs.select(2)
+    gui.update()
+    repeat = next(w for w in descendants(tabs) if isinstance(w, om.ttk.Spinbox)
+                  and str(w.cget("textvariable")) == str(gui.repeat_var))
+    top = repeat.winfo_rooty()
+    repeat.event_generate("<MouseWheel>", delta=-120)
+    gui.update()
+    assert gui.repeat_var.get() == "1"
+    assert repeat.winfo_rooty() < top
+
+    schedule = next(w for w in descendants(tabs) if isinstance(w, om.ttk.Entry)
+                    and str(w.cget("textvariable")) == str(gui.schedule_var))
+    gui.tree.focus_force()
+    gui.update()
+    schedule.focus_set()
+    gui.update()
+    assert schedule.winfo_rooty() + schedule.winfo_height() <= tabs.winfo_rooty() + tabs.winfo_height()
+
+
+def test_gui_undo_redo(gui):
+    gui.withdraw()
+    gui.actions = [A("comment", text="a"), A("comment", text="b")]
+    gui._refresh()
+    gui._select_index(0)
+    gui.delete_selected()
+    assert len(gui.actions) == 1
+    gui.undo()
+    assert len(gui.actions) == 2
+    gui.redo()
+    assert len(gui.actions) == 1
+    # schedule cancel clears persisted time
+    gui.schedule_var.set("23:59")
+    gui.schedule_play(persist=True)
+    assert gui._sched_stop is not None
+    gui.cancel_schedule()
+    assert gui._sched_stop is None
+    assert gui.schedule_var.get() == ""
+    assert om.load_config().get("schedule_time") == ""
